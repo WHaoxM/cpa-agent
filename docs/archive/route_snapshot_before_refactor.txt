@@ -1,0 +1,257 @@
+DELETE OPTIONS	/api/admin/dataset/<ds_id>	admin.delete_dataset
+DELETE OPTIONS	/api/admin/knowledge-base/<kb_id>	admin.delete_knowledge_base
+DELETE OPTIONS	/api/agent/session/<session_id>	agent.delete_session
+DELETE OPTIONS	/api/messages/<message_id>	messages.delete_message
+DELETE OPTIONS	/api/saved-jobs/<job_id>	favorites.unsave_job
+DELETE OPTIONS	/api/saved-jobs/records/<int:record_id>	favorites.unsave_job_record
+DELETE OPTIONS	/api/target-roles/<role>	favorites.remove_target_role
+GET HEAD OPTIONS	/api/ability-graph	ability.ability_graph
+GET HEAD OPTIONS	/api/admin/dataset	admin.list_dataset
+GET HEAD OPTIONS	/api/admin/dataset/<ds_id>/content	admin.read_dataset_content
+GET HEAD OPTIONS	/api/admin/graph/status	admin.get_graph_status
+GET HEAD OPTIONS	/api/admin/job-publications	admin.list_admin_job_publications
+GET HEAD OPTIONS	/api/admin/job-publications/<int:publication_id>	admin.get_admin_job_publication
+GET HEAD OPTIONS	/api/admin/job-reviews	admin.list_admin_job_source_reviews
+GET HEAD OPTIONS	/api/admin/job-reviews/<review_id>	admin.get_admin_job_source_review
+GET HEAD OPTIONS	/api/admin/job-source-listings	admin.list_admin_source_only_jobs
+GET HEAD OPTIONS	/api/admin/job-source-listings/<int:listing_id>	admin.get_admin_source_only_job
+GET HEAD OPTIONS	/api/admin/knowledge-base	admin.list_knowledge_base
+GET HEAD OPTIONS	/api/admin/knowledge-base/<kb_id>/content	admin.read_knowledge_base_content
+GET HEAD OPTIONS	/api/admin/oov/pending	admin.list_oov_pending
+GET HEAD OPTIONS	/api/admin/pipeline/status/<task_id>	admin.get_pipeline_status
+GET HEAD OPTIONS	/api/admin/python-info	admin.python_info
+GET HEAD OPTIONS	/api/admin/school-tier-reviews/current	admin.current_admin_school_tier
+GET HEAD OPTIONS	/api/agent/artifacts/<artifact_id>	agent.get_artifact
+GET HEAD OPTIONS	/api/agent/files/<file_id>	agent.agent_get_file
+GET HEAD OPTIONS	/api/agent/files/<file_id>/events	agent.agent_get_file_events
+GET HEAD OPTIONS	/api/agent/memory/<student_id>	agent.export_memory
+GET HEAD OPTIONS	/api/agent/runs/<run_id>	agent.get_agent_run
+GET HEAD OPTIONS	/api/agent/runs/<run_id>/events	agent.get_agent_run_events
+GET HEAD OPTIONS	/api/agent/runs/<run_id>/followup	agent.get_agent_run_followup
+GET HEAD OPTIONS	/api/agent/runs/<run_id>/plans/<int:plan_version>	agent.get_agent_run_plan_version
+GET HEAD OPTIONS	/api/agent/session/<session_id>/context	agent.get_session_context
+GET HEAD OPTIONS	/api/agent/session/<session_id>/history	agent.get_history
+GET HEAD OPTIONS	/api/agent/session/<session_id>/resources	agent.agent_list_resources
+GET HEAD OPTIONS	/api/agent/sessions	agent.list_sessions
+GET HEAD OPTIONS	/api/agent/stats	agent.get_agent_stats
+GET HEAD OPTIONS	/api/agent/voice/turns/<turn_id>	agent.agent_voice_turn_get
+GET HEAD OPTIONS	/api/auth/csrf	auth.csrf_token
+GET HEAD OPTIONS	/api/auth/me	auth.me
+GET HEAD OPTIONS	/api/auth/notification-preferences	auth.notification_preferences
+GET HEAD OPTIONS	/api/auth/profile	auth.account_profile
+GET HEAD OPTIONS	/api/career/assessment/<student_id>	career.get_assessment
+GET HEAD OPTIONS	/api/career/assessment/questionnaire	career.get_self_reflection_questionnaire
+GET HEAD OPTIONS	/api/career/explore	career.semantic_explore
+GET HEAD OPTIONS	/api/career/insights	career.list_insights
+GET HEAD OPTIONS	/api/career/insights/<role_name>	career.get_insight_detail
+GET HEAD OPTIONS	/api/career/landscape	career.get_landscape
+GET HEAD OPTIONS	/api/career/learning-path	career.get_learning_paths
+GET HEAD OPTIONS	/api/career/learning-path/<path_id>	career.get_learning_path_detail
+GET HEAD OPTIONS	/api/career/paths	career.get_career_paths
+GET HEAD OPTIONS	/api/career/relationship-graph	career.get_career_relationship_graph
+GET HEAD OPTIONS	/api/career/role-intro	career.get_role_intro
+GET HEAD OPTIONS	/api/career/role-pathways/<role_id>	career.get_role_pathway
+GET HEAD OPTIONS	/api/career/role-pathways/<role_id>/graph	career.get_role_pathway_graph
+GET HEAD OPTIONS	/api/career/role-pathways/<role_id>/search	career.search_role_pathway
+GET HEAD OPTIONS	/api/career/skill-tree	career.get_skill_tree
+GET HEAD OPTIONS	/api/career/transfer	career.get_transfer_options
+GET HEAD OPTIONS	/api/graph/career-path/<job_id>	graph.career_path
+GET HEAD OPTIONS	/api/graph/job-requirements/<job_id>	graph.job_requirements
+GET HEAD OPTIONS	/api/graph/overview	graph.graph_overview
+GET HEAD OPTIONS	/api/graph/skill-categories	graph.skill_categories
+GET HEAD OPTIONS	/api/graph/skill-neighbors/<path:skill_name>	graph.skill_neighbors
+GET HEAD OPTIONS	/api/home/dashboard	home.get_student_dashboard
+GET HEAD OPTIONS	/api/learning/course-system-graph	learning.course_system_graph
+GET HEAD OPTIONS	/api/learning/courses	learning.list_courses
+GET HEAD OPTIONS	/api/learning/courses/<course_id>	learning.get_course
+GET HEAD OPTIONS	/api/learning/learning/progress/<user_id>	learning.get_learning_progress
+GET HEAD OPTIONS	/api/learning/learning/report/<user_id>	learning.get_learning_report
+GET HEAD OPTIONS	/api/learning/recommend	learning.recommend_courses
+GET HEAD OPTIONS	/api/match/career-recommendation/<student_id>	match.get_career_recommendation
+GET HEAD OPTIONS	/api/match/explain/<student_id>/<job_portrait_id>	match.explain_match
+GET HEAD OPTIONS	/api/match/list/<student_id>	match.list_match_results
+GET HEAD OPTIONS	/api/match/result/<student_id>/<job_portrait_id>	match.get_match_result
+GET HEAD OPTIONS	/api/match/skill-gap/<student_id>/<job_portrait_id>	match.get_skill_gap
+GET HEAD OPTIONS	/api/messages	messages.list_messages
+GET HEAD OPTIONS	/api/pipeline/entity-review	pipeline.get_entity_review
+GET HEAD OPTIONS	/api/pipeline/events/<task_id>	pipeline.get_task_events
+GET HEAD OPTIONS	/api/pipeline/ext/agent/session/<session_id>/messages	pipeline_ext.get_agent_session_messages
+GET HEAD OPTIONS	/api/pipeline/ext/agent/stats	pipeline_ext.get_agent_stats
+GET HEAD OPTIONS	/api/pipeline/ext/db/health	pipeline_ext.db_health_check
+GET HEAD OPTIONS	/api/pipeline/ext/exams/<assessment_id>	pipeline_ext.get_assessment_result
+GET HEAD OPTIONS	/api/pipeline/ext/graph	pipeline_ext.get_skill_graph
+GET HEAD OPTIONS	/api/pipeline/ext/graph/career/jaccard	pipeline_ext.calculate_jaccard
+GET HEAD OPTIONS	/api/pipeline/ext/graph/career/promotion	pipeline_ext.get_promotion_chains
+GET HEAD OPTIONS	/api/pipeline/ext/graph/career/summary	pipeline_ext.get_career_graph_summary
+GET HEAD OPTIONS	/api/pipeline/ext/graph/career/transfer	pipeline_ext.get_transfer_options
+GET HEAD OPTIONS	/api/pipeline/ext/match/list	pipeline_ext.list_match_results
+GET HEAD OPTIONS	/api/pipeline/ext/match/trend	pipeline_ext.get_match_trend
+GET HEAD OPTIONS	/api/pipeline/ext/normalizer/categories	pipeline_ext.list_categories
+GET HEAD OPTIONS	/api/pipeline/ext/normalizer/entities	pipeline_ext.list_canonical_entities
+GET HEAD OPTIONS	/api/pipeline/ext/path	pipeline_ext.find_learning_path
+GET HEAD OPTIONS	/api/pipeline/ext/portrait/<portrait_id>/radar	pipeline_ext.get_portrait_radar
+GET HEAD OPTIONS	/api/pipeline/ext/portrait/job/list	pipeline_ext.list_job_portraits
+GET HEAD OPTIONS	/api/pipeline/ext/recommend	pipeline_ext.recommend_skills
+GET HEAD OPTIONS	/api/pipeline/ext/report/<report_id>/status	pipeline_ext.get_report_status
+GET HEAD OPTIONS	/api/pipeline/ext/report/list	pipeline_ext.list_career_reports
+GET HEAD OPTIONS	/api/pipeline/list	pipeline.list_pipelines
+GET HEAD OPTIONS	/api/pipeline/status/<task_id>	pipeline.get_task_status
+GET HEAD OPTIONS	/api/pipeline/trace/<task_id>	pipeline.get_resume_trace
+GET HEAD OPTIONS	/api/profile/job/<portrait_id>	profile.get_job_portrait
+GET HEAD OPTIONS	/api/profile/job/categories	profile.get_job_categories
+GET HEAD OPTIONS	/api/profile/job/list	profile.list_job_portraits
+GET HEAD OPTIONS	/api/profile/job/search	profile.search_jobs
+GET HEAD OPTIONS	/api/profile/student/<student_id>	profile.get_student_profile
+GET HEAD OPTIONS	/api/profile/student/<student_id>/4d	profile.get_student_4d
+GET HEAD OPTIONS	/api/profile/student/<student_id>/basic	profile.get_student_basic
+GET HEAD OPTIONS	/api/profile/student/candidate/<task_id>	profile.get_student_resume_candidate
+GET HEAD OPTIONS	/api/profile/student/portrait-snapshots	profile.get_student_portrait_snapshots
+GET HEAD OPTIONS	/api/profile/student/portrait-snapshots/<snapshot_id>	profile.get_student_portrait_snapshot
+GET HEAD OPTIONS	/api/profile/student/workbench	profile.get_student_workbench
+GET HEAD OPTIONS	/api/report/<report_id>	report.get_report
+GET HEAD OPTIONS	/api/report/<report_id>/export	report.export_report
+GET HEAD OPTIONS	/api/report/<report_id>/progress	report.get_report_progress
+GET HEAD OPTIONS	/api/report/list	report.list_reports
+GET HEAD OPTIONS	/api/report/resume-diagnostic/<report_id>	report.get_resume_diagnostic
+GET HEAD OPTIONS	/api/report/task/<task_id>	report.get_report_task
+GET HEAD OPTIONS	/api/roles/<role_id>	roles.get_role_info
+GET HEAD OPTIONS	/api/roles/<role_id>/greeting	roles.get_role_greeting
+GET HEAD OPTIONS	/api/roles/<role_id>/knowledge/<topic>	roles.get_role_knowledge
+GET HEAD OPTIONS	/api/roles/list	roles.get_roles
+GET HEAD OPTIONS	/api/saved-jobs	favorites.list_saved_jobs
+GET HEAD OPTIONS	/api/target-role-market/<role>	favorites.get_role_market
+GET HEAD OPTIONS	/api/target-roles	favorites.list_target_roles
+GET HEAD OPTIONS	/health	health
+GET HEAD OPTIONS	/metrics	metrics
+GET HEAD OPTIONS	/static/<path:filename>	static
+GET HEAD OPTIONS PATCH	/api/career/explorations/<eid>	career.exploration_detail
+GET HEAD OPTIONS POST	/api/career/explorations	career.explorations
+GET HEAD OPTIONS POST	/api/report/resume-diagnostic	report.resume_diagnostic
+GET HEAD OPTIONS PUT	/api/profile/student/resume-draft	profile.student_resume_draft
+OPTIONS PATCH	/api/agent/action-plans/<plan_id>/steps/<step_id>	agent.update_action_plan_step
+OPTIONS PATCH	/api/auth/profile	auth.update_account_profile
+OPTIONS PATCH POST	/api/agent/voice/turns/<turn_id>	agent.agent_voice_turn_update
+OPTIONS PATCH PUT	/api/profile/student/<student_id>	profile.patch_student_profile
+OPTIONS POST	/api/admin/dataset/upload	admin.upload_dataset
+OPTIONS POST	/api/admin/graph/generate-ability-course	admin.generate_ability_course_graph
+OPTIONS POST	/api/admin/graph/import-ability-course	admin.import_ability_course_graph
+OPTIONS POST	/api/admin/job-publications	admin.publish_admin_job
+OPTIONS POST	/api/admin/job-publications/<int:publication_id>/revoke	admin.revoke_admin_job
+OPTIONS POST	/api/admin/job-publications/preview	admin.preview_job_publication
+OPTIONS POST	/api/admin/job-source-listings	admin.publish_admin_source_only_job
+OPTIONS POST	/api/admin/job-source-listings/<int:listing_id>/revoke	admin.revoke_admin_source_only_job
+OPTIONS POST	/api/admin/knowledge-base/batch-update	admin.batch_update_knowledge
+OPTIONS POST	/api/admin/knowledge-base/smart-upload	admin.smart_upload_knowledge
+OPTIONS POST	/api/admin/knowledge-base/upload	admin.upload_knowledge_base
+OPTIONS POST	/api/admin/oov/<oov_id>/approve	admin.approve_oov
+OPTIONS POST	/api/admin/oov/<oov_id>/reject	admin.reject_oov
+OPTIONS POST	/api/admin/pipeline/build	admin.trigger_pipeline_build
+OPTIONS POST	/api/admin/school-tier-reviews	admin.approve_admin_school_tier
+OPTIONS POST	/api/admin/school-tier-reviews/<int:review_id>/revoke	admin.revoke_admin_school_tier
+OPTIONS POST	/api/agent/career-suggestions	agent.career_suggestions
+OPTIONS POST	/api/agent/chat	agent.chat
+OPTIONS POST	/api/agent/chat/stream	agent.chat_stream
+OPTIONS POST	/api/agent/files	agent.agent_upload_file
+OPTIONS POST	/api/agent/files/<file_id>/retry	agent.agent_retry_file
+OPTIONS POST	/api/agent/memory/<student_id>/rollback	agent.rollback_memory
+OPTIONS POST	/api/agent/runs	agent.submit_agent_run
+OPTIONS POST	/api/agent/runs/<run_id>/cancel	agent.request_agent_run_cancel
+OPTIONS POST	/api/agent/runs/<run_id>/control	agent.control_agent_run
+OPTIONS POST	/api/agent/runs/<run_id>/followup	agent.followup_agent_run
+OPTIONS POST	/api/agent/runs/<run_id>/followup/recover	agent.recover_classified_agent_run_followup
+OPTIONS POST	/api/agent/runs/<run_id>/resume	agent.resume_agent_run
+OPTIONS POST	/api/agent/runs/<run_id>/save	agent.save_agent_run_artifact
+OPTIONS POST	/api/agent/session/<session_id>/archive	agent.archive_session
+OPTIONS POST	/api/agent/session/<session_id>/handoffs	agent.handoff_task_resource
+OPTIONS POST	/api/agent/session/<session_id>/resources	agent.agent_mount_resources
+OPTIONS POST	/api/agent/session/<session_id>/resume-submissions	agent.submit_task_resume
+OPTIONS POST	/api/agent/session/create	agent.create_session
+OPTIONS POST	/api/agent/voice/turns	agent.agent_voice_turn_start
+OPTIONS POST	/api/ai/growth-analysis	ai.growth_analysis
+OPTIONS POST	/api/auth/change-password	auth.change_password
+OPTIONS POST	/api/auth/login	auth.login
+OPTIONS POST	/api/auth/logout	auth.logout
+OPTIONS POST	/api/auth/register	auth.register
+OPTIONS POST	/api/career/assessment	career.submit_self_assessment
+OPTIONS POST	/api/career/explorations/<eid>/analysis-turns	career.exploration_analysis_turn
+OPTIONS POST	/api/career/explorations/<eid>/rounds	career.exploration_round
+OPTIONS POST	/api/career/explorations/<eid>/rounds/<rid>/plan	career.exploration_plan
+OPTIONS POST	/api/career/explorations/<eid>/rounds/<rid>/restart	career.exploration_restart
+OPTIONS POST	/api/career/explorations/<eid>/rounds/<rid>/review	career.exploration_review
+OPTIONS POST	/api/career/explorations/<eid>/session	career.exploration_session
+OPTIONS POST	/api/career/infer-role	career.infer_role_from_skills
+OPTIONS POST	/api/graph/build	graph.build_graph
+OPTIONS POST	/api/graph/query	graph.graph_query
+OPTIONS POST	/api/learning/learning/progress	learning.update_progress
+OPTIONS POST	/api/match/hybrid-candidates	match.hybrid_candidates
+OPTIONS POST	/api/match/run	match.run_match
+OPTIONS POST	/api/messages/<message_id>/read	messages.mark_message_read
+OPTIONS POST	/api/pipeline/entity-review	pipeline.post_entity_review
+OPTIONS POST	/api/pipeline/ext/agent/session/save	pipeline_ext.save_agent_session
+OPTIONS POST	/api/pipeline/ext/aggregate/jd	pipeline_ext.aggregate_job_portraits
+OPTIONS POST	/api/pipeline/ext/aggregate/jd/batch	pipeline_ext.aggregate_job_portraits_batch
+OPTIONS POST	/api/pipeline/ext/exams	pipeline_ext.submit_self_assessment
+OPTIONS POST	/api/pipeline/ext/extract	pipeline_ext.extract_skills
+OPTIONS POST	/api/pipeline/ext/extract/skills	pipeline_ext.extract_skills_only
+OPTIONS POST	/api/pipeline/ext/graph/career/transfer/generate	pipeline_ext.generate_transfer_edges
+OPTIONS POST	/api/pipeline/ext/init/skill骨架	pipeline_ext.init_skill_skeleton
+OPTIONS POST	/api/pipeline/ext/init/职业路径图谱	pipeline_ext.init_career_graph
+OPTIONS POST	/api/pipeline/ext/match	pipeline_ext.match_student_job
+OPTIONS POST	/api/pipeline/ext/match/auto	pipeline_ext.auto_match
+OPTIONS POST	/api/pipeline/ext/match/full	pipeline_ext.full_match_pipeline
+OPTIONS POST	/api/pipeline/ext/normalizer/init	pipeline_ext.init_normalizer
+OPTIONS POST	/api/pipeline/ext/normalizer/normalize	pipeline_ext.normalize_entity
+OPTIONS POST	/api/pipeline/ext/normalizer/normalize/batch	pipeline_ext.normalize_entities_batch
+OPTIONS POST	/api/pipeline/ext/nsle/full	pipeline_ext.nsle_full_api
+OPTIONS POST	/api/pipeline/ext/nsle/jd	pipeline_ext.nsle_jd_api
+OPTIONS POST	/api/pipeline/ext/nsle/resume	pipeline_ext.nsle_resume_api
+OPTIONS POST	/api/pipeline/ext/parse/full	pipeline_ext.parse_full_api
+OPTIONS POST	/api/pipeline/ext/parse/jd	pipeline_ext.parse_jd_api
+OPTIONS POST	/api/pipeline/ext/parse/resume	pipeline_ext.parse_resume_api
+OPTIONS POST	/api/pipeline/ext/parse/text	pipeline_ext.parse_text_resume
+OPTIONS POST	/api/pipeline/ext/parse/upload/jd	pipeline_ext.parse_jd_file_api
+OPTIONS POST	/api/pipeline/ext/parse/upload/resume	pipeline_ext.parse_resume_file_api
+OPTIONS POST	/api/pipeline/ext/portrait/compare	pipeline_ext.compare_portraits
+OPTIONS POST	/api/pipeline/ext/portrait/job	pipeline_ext.create_job_portrait
+OPTIONS POST	/api/pipeline/ext/portrait/student	pipeline_ext.create_student_portrait
+OPTIONS POST	/api/pipeline/ext/report/career	pipeline_ext.create_career_report
+OPTIONS POST	/api/pipeline/ext/report/full	pipeline_ext.create_full_report
+OPTIONS POST	/api/pipeline/ext/report/html	pipeline_ext.export_report_html
+OPTIONS POST	/api/pipeline/ext/report/match	pipeline_ext.create_match_report
+OPTIONS POST	/api/pipeline/ext/report/summary	pipeline_ext.generate_report_summary
+OPTIONS POST	/api/pipeline/ext/save/career-path	pipeline_ext.save_career_path
+OPTIONS POST	/api/pipeline/ext/save/job-portrait	pipeline_ext.save_job_portrait
+OPTIONS POST	/api/pipeline/ext/save/match-result	pipeline_ext.save_match_result
+OPTIONS POST	/api/pipeline/ext/save/skill-gap	pipeline_ext.save_skill_gap
+OPTIONS POST	/api/pipeline/ext/save/student-portrait	pipeline_ext.save_student_portrait
+OPTIONS POST	/api/pipeline/ext/vector/init	pipeline_ext.init_vector_collections
+OPTIONS POST	/api/pipeline/ext/vector/rebuild	pipeline_ext.rebuild_vector_index
+OPTIONS POST	/api/pipeline/ext/vector/search	pipeline_ext.search_vectors
+OPTIONS POST	/api/pipeline/ext/vector/store/conversation	pipeline_ext.store_conversation_vectors
+OPTIONS POST	/api/pipeline/ext/vector/store/jd	pipeline_ext.store_jd_vectors
+OPTIONS POST	/api/pipeline/ext/vector/store/resume	pipeline_ext.store_resume_vectors
+OPTIONS POST	/api/pipeline/ext/vector/store/skills	pipeline_ext.store_skill_vectors
+OPTIONS POST	/api/pipeline/l0/parse-resume	pipeline.parse_resume
+OPTIONS POST	/api/pipeline/l1/build-graph	pipeline.build_graph
+OPTIONS POST	/api/pipeline/l2/generate-portrait	pipeline.generate_portrait
+OPTIONS POST	/api/pipeline/l3/run-match	pipeline.run_match
+OPTIONS POST	/api/pipeline/l4/generate-report	pipeline.generate_report
+OPTIONS POST	/api/pipeline/trigger	pipeline.trigger_pipeline
+OPTIONS POST	/api/profile/student/confirm	profile.confirm_student_resume
+OPTIONS POST	/api/profile/student/confirmed-resume/roles	profile.infer_student_confirmed_resume_roles
+OPTIONS POST	/api/profile/student/pipeline	profile.run_confirmed_student_pipeline
+OPTIONS POST	/api/profile/student/resume-draft/from-report	profile.resume_draft_from_report
+OPTIONS POST	/api/profile/student/resume-draft/parse-preview	profile.student_resume_draft_preview
+OPTIONS POST	/api/profile/student/self-report	profile.save_student_self_report
+OPTIONS POST	/api/profile/student/skill-exploration	profile.save_student_skill_exploration
+OPTIONS POST	/api/profile/student/skill-exploration/roles	profile.infer_student_skill_exploration_roles
+OPTIONS POST	/api/profile/student/upload	profile.upload_resume
+OPTIONS POST	/api/report/generate	report.generate_report
+OPTIONS POST	/api/roles/chat	roles.chat_with_role
+OPTIONS POST	/api/saved-jobs	favorites.save_job
+OPTIONS POST	/api/target-roles	favorites.add_target_role
+OPTIONS PUT	/api/agent/action-plans/<plan_id>/steps/<step_id>/evidence	agent.save_action_plan_step_evidence
+OPTIONS PUT	/api/agent/memory/<student_id>/USER.md	agent.put_user_memory
+OPTIONS PUT	/api/agent/session/<session_id>/context	agent.update_session_context
+OPTIONS PUT	/api/auth/notification-preferences	auth.save_notification_preferences
+OPTIONS PUT	/api/career/explorations/<eid>/rounds/<rid>/decision	career.exploration_decision

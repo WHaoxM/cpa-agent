@@ -1,7 +1,7 @@
 # 老 `backend/` 按业务域渐进式重构执行计划（本机分步版）
 
 > **核心原则**：拒绝“一口气大爆炸”，**按业务域逐个剥离、每拆一个域提交一个可回滚的绿灯 Commit**。
-> 通用 Agent OS 底座 [`domains/agent-cloud/`](../../domains/agent-cloud/) 已经独立成型并验收通过，本计划专门指导你在本地电脑（`mkg` conda 环境 + Docker MySQL/Neo4j/Redis）一步一步把老 `backend/` 拆成干净的 **`domains/cpa-core/`** + 公共基础设施层 **`packages/python/cpa_platform/`**，最终再与 `domains/agent-cloud/` 完成桥接。
+> [`domains/agent-cloud/`](../../domains/agent-cloud/) 已有独立实现；历史记录不能证明它在本分支已通过真实产品链路或已具备替换资格。本计划先逐步将老 `backend/` 拆为 **`domains/cpa-core/`** 与 **`packages/python/cpa_platform/`**，最终评估并接通 Agent 桥接。
 
 ---
 
@@ -50,29 +50,48 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 $env:PYTHONUTF8 = '1'
 ```
 
-统一测试命令（使用权威 `mkg` conda 环境）：
-```powershell
-conda activate mkg
-python -B -m pytest backend/tests
-```
+旧后端用 `mkg`（Python 3.10）；独立 Agent Cloud 要求 Python 3.11+，桥接时核实各自锁定环境。下列历史 `pytest` / 单元测试条目不再作为执行命令或验收标准：各阶段以前后端真实旅程、最终可见结果和权威状态重读为准。先用 `browser-use` CLI 探索，再由独立测试线程用 Playwright MCP 验收，不并行控制会话。不得在现用数据库执行迁移，不得代用正常账号或 Mock。没有安全真实入口则标 `not_run`。
 
 ---
 
 ## 分步执行清单（每次只做一个 Milestone，绿灯就 Commit）
 
-### Milestone 0：基线锁定 + 清理 27 个零引用死文件（~1 小时）
-**目标**：先减重，零逻辑改动，锁定所有现有路由不丢失。
+### Milestone 0：先冻结基线，再清理确认为无用的代码
 
-1. **导出 Flask 路由快照**（作为后续每一步回归对比基准）：
-   ```powershell
-   python -c "from backend.app import create_app; app = create_app(); print('\n'.join(sorted(f'{sorted(r.methods)} {r.rule}' for r in app.url_map.iter_rules())))" > docs/archive/route_snapshot_before_refactor.txt
-   ```
-2. **删除已审计确认的 27 个零引用死文件**（删除前可 `rg` 二次复核无引用）：
-   - `backend/app/utils/`（9 个）：`agent_loop_v2.py`、`event_sourcing.py`、`file_utils.py`、`mcp_adapter.py`、`plugin_system.py`、`session_queue.py`、`skill_normalizer.py`、`skill_system.py`、`state_management.py`
-   - `backend/app/services/agent_runtime/agent_loop_integration.py`（1 个）
-   - `backend/app/models/` 中 10 个零引用旧模型（先用 `rg` 确认在 `backend/app/` 与 `backend/tests/` 均无导入）
-   - `backend/app/schemas/` 中 7 个零引用旧 Schema（同上二次复核）
-3. **验收**：`python -B -m pytest backend/tests` 全绿 + 路由快照一致 → `git commit -m "chore(backend): remove 27 dead files and capture route baseline"`。
+**当前成果**：`feat/agent-cloud-os` 源码 `643679f1`，以 `mkg` 3.10.19 / Flask 3.1.3 实际构建应用，已冻结 [257 条路由](../archive/route_snapshot_before_refactor.txt)。格式为 `methods<TAB>path<TAB>endpoint`，UTF-8、LF 归一化 SHA-256 为 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`。未启动监听服务；进程内阻断两次启动期联网尝试，未向现用库发送 DDL。真实浏览器基线 `not_run`：未确认版本匹配的隔离 HTTP 环境。前端源码候选 `cpa-xingtu@c4a420c` 未绑定运行版本，前端根目录无 `AGENTS.md`。
+
+```text
+backend/app/
+├── __init__.py、api/、middleware/       [复用，不改路由或鉴权]
+├── utils/、services/agent_runtime/     [10 个具名候选，未批准，不删]
+└── models/、schemas/                   [范围未核定，不删]
+docs/
+├── architecture/backend-domain-refactor-plan.md [更新本计划]
+└── archive/route_snapshot_before_refactor.txt     [新增冻结基线]
+```
+
+```mermaid
+flowchart LR
+  Browser[待验收：浏览器 HTTP 模式] --> Auth[真实登录与会话 Cookie]
+  Auth --> Scope[认证 Principal / 本人 RequestScope]
+  Scope --> Dashboard[学生首页读回本人资料]
+  Dashboard --> Reload[刷新后维持同一身份与资料]
+```
+
+```mermaid
+flowchart LR
+  Inventory[M0：禁 dotenv 和出站的 mkg 进程] --> Factory[现有 Flask create_app]
+  Factory --> Registry[实际 Blueprint 与鉴权路由]
+  Registry --> Snapshot[冻结 methods / path / endpoint]
+  Factory -.启动期 schema 初始化.-> Denied[出站阻断，不访问现用库]
+  Proxy[待验收：Vite HTTP 同源代理] --> API[现有 Flask auth.py / home.py]
+  API --> QA[版本匹配的隔离 MySQL 与合成学生，待核实]
+```
+
+1. **复测路由**：在 `backend/` 用 `mkg` 的一次性 `python -B` 进程，导入前清除继承的项目配置与服务凭据，设置 `PYTHON_DOTENV_DISABLED=1`、`CPA_DEMO_MODE=false`；用 `sys.addaudithook` 阻断 `socket.connect`、`socket.sendto` 和 `socket.getaddrinfo`，用 `logging.NullHandler` 避免写应用日志。实际调用 `from app import create_app`，对 `url_map.iter_rules()` 导出方法（排序后空格分隔）、路径、endpoint，按整行排序，与冻结 TSV 比较，不覆盖原件。禁止在默认配置下直接调用构造器，它会尝试建表。
+2. **浏览器基线**：只使用版本匹配的隔离库、合成学生、HTTP 前端和对应后端。匿名访问学生首页应进登录；真实登录后可见本人首页，`/api/auth/me` 和受保护的 `/api/home/dashboard` 对应测试学生，刷新后再读仍然一致。记录准确运行版本、可见断言、权威重读；环境不就绪不代用日常库。
+3. **候选清单，未批准前不删**：当前 Git 跟踪文件仅在文档发现这些模块名，未发现代码直接文本引用；不等于已排除动态调用和外部依赖。`backend/app/utils/` 的九个候选为 `agent_loop_v2.py`、`event_sourcing.py`、`file_utils.py`、`mcp_adapter.py`、`plugin_system.py`、`session_queue.py`、`skill_normalizer.py`、`skill_system.py`、`state_management.py`；第十个为 `backend/app/services/agent_runtime/agent_loop_integration.py`。原计划其余 17 个未给确切名单，`models/` 和 `schemas/` 也有包内 re-export 及底层依赖，不按目录计数纳入拟删范围。下一步核对符号、入口、打包和已有保留决议，再确认确切清单。
+4. **完成标准**：仅删除已批准且核查通过的文件；路由快照完全一致，删除前后真实隔离旅程均通过并本地提交。当前只有路由基线，不算完成 M0，不启动 M1。
 
 ---
 
@@ -113,7 +132,7 @@ domains/<domain_name>/
 ---
 
 ### Milestone 8：立 `agent_bridge/` 对接 `domains/agent-cloud/`，正式退役老 `agent_runtime/`（~半天）
-**目标**：用我们已经做好的 `domains/agent-cloud/` 替换掉老的 32k LOC `backend/app/services/agent_runtime/`。
+**目标**：先核对锁定版 DeepSeek Harness 原生能力及 `domains/agent-cloud/` 实际复用边界，再接通职业业务，不另造已有的通用基础能力。下面的桥接布局是候选；新链路通过真实 E2E 前不退役老 `backend/app/services/agent_runtime/`。
 
 1. 在 `domains/cpa-core/agent_bridge/` 中新建：
    - **`mcp_server.py`**：把 6 个业务域的核心只读/写能力（查简历抽取结果、检索岗位、查技能图谱、生成/读取职业报告、保存心仪岗位）暴露为标准 MCP Server；
@@ -130,11 +149,4 @@ domains/<domain_name>/
 
 ## 本机拉取与日常开发建议
 
-1. 拉取云端最新分支后，先在本地把 `domains/agent-cloud/` 跑绿：
-   ```powershell
-   cd domains/agent-cloud
-   python -m venv .venv
-   .venv\Scripts\pip install -e ".[dev]"
-   .venv\Scripts\pytest -v
-   ```
-2. 按 **M0 → M1 → M2 → … → M8** 顺序推进，**绝不同时动两个业务域**；每个 Milestone 结束立刻跑 `pytest` 并 commit，出问题随时 `git revert` 单个 Milestone。
+按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。基线提交不是 M0 交付；M0 下一步只准备隔离浏览器基线与审核候选，删除单独确认。
