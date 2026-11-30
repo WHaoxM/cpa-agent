@@ -180,6 +180,8 @@ class LLMClient:
         max_tokens: int,
         response_format: Optional[Dict] = None,
         model_override: Optional[str] = None,
+        *,
+        output_function: Optional[Dict] = None,
     ) -> Tuple[str, Optional[Dict[str, int]], str, Optional[str]]:
         client, cfg = self._get_openai(provider)
         params: Dict[str, Any] = {
@@ -188,13 +190,27 @@ class LLMClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        if response_format:
+        if output_function is not None:
+            params["tools"] = [{"type": "function", "function": output_function}]
+            params["tool_choice"] = {"type": "function", "function": {"name": output_function["name"]}}
+            params["parallel_tool_calls"] = False
+            if provider.split("-")[0] == "qwen":
+                params["extra_body"] = {"enable_thinking": False}
+        elif response_format:
             params["response_format"] = response_format
         response = client.chat.completions.create(**params)
-        content = response.choices[0].message.content
+        choice = response.choices[0]
+        content = choice.message.content
         usage = _usage_dict(getattr(response, "usage", None))
         actual_model = getattr(response, "model", None) or params["model"]
-        finish_reason = getattr(response.choices[0], "finish_reason", None)
+        finish_reason = getattr(choice, "finish_reason", None)
+        if output_function is not None:
+            calls = choice.message.tool_calls or []
+            # A function is only a wire format here. No tool is resolved or invoked.
+            if (finish_reason != "tool_calls" or len(calls) != 1 or calls[0].type != "function"
+                    or calls[0].function.name != output_function["name"]):
+                return "", usage, actual_model, "invalid_output_function"
+            return calls[0].function.arguments, usage, actual_model, finish_reason
         if content is None:
             logger.warning("LLM 返回空内容 provider=%s", provider)
             content = ""
@@ -221,13 +237,22 @@ class LLMClient:
         max_tokens: int = 4096,
         response_format: Optional[Dict] = None,
         model_override: Optional[str] = None,
+        *,
+        output_function: Optional[Dict] = None,
     ) -> LLMChatResult:
         """Recompute the context budget for every failover model and pass usage through."""
         self.last_usage = None
         self.last_context_status = None
+        budget_messages = messages
+        if output_function is not None:
+            if response_format is not None:
+                raise ValueError("choose one structured output format")
+            schema_text = json.dumps(output_function, ensure_ascii=False, separators=(",", ":"))
+            budget_messages = [*messages, {"role": "system", "content": schema_text}]
         preview = ""
         try:
-            preview = str(messages[-1].get("content") or "")[:500] if messages else ""
+            if output_function is None and messages:
+                preview = str(messages[-1].get("content") or "")[:500]
         except Exception:
             preview = ""
 
@@ -245,7 +270,7 @@ class LLMClient:
                         errors.append(f"{provider}: no api key")
                         continue
                     target_model = model_override or cfg["model"]
-                    status = context_window_status(provider, target_model, messages, max_tokens)
+                    status = context_window_status(provider, target_model, budget_messages, max_tokens)
                     self.last_context_status = status
                     if status.fits is not True:
                         errors.append(f"{provider}/{target_model}: {status.reason}")
@@ -255,6 +280,7 @@ class LLMClient:
                         text, usage, actual_model, finish_reason = self._chat_once(
                             provider, messages, temperature, max_tokens, response_format,
                             model_override=model_override,
+                            **({"output_function": output_function} if output_function is not None else {}),
                         )
                     except Exception:
                         # A dispatched request may have consumed tokens even when
@@ -283,8 +309,9 @@ class LLMClient:
                     logger.info("LLM OK provider=%s model=%s usage=%s", provider, actual_model, usage)
                     return LLMChatResult(text, provider, actual_model, usage, status, finish_reason)
                 except Exception as e:
-                    logger.error("LLM 调用失败 provider=%s: %s", provider, e)
-                    errors.append(f"{provider}: {e}")
+                    diagnostic = e if output_function is None else type(e).__name__
+                    logger.error("LLM 调用失败 provider=%s: %s", provider, diagnostic)
+                    errors.append(f"{provider}: {diagnostic}")
                     if _is_failover_error(e):
                         continue
                     raise
@@ -294,7 +321,8 @@ class LLMClient:
             return _run()
         with trace_generation("llm.chat", metadata={"max_tokens": max_tokens}, input_preview=preview) as bag:
             result = _run()
-            bag["output"] = result.text
+            if output_function is None:
+                bag["output"] = result.text
             bag["usage"] = result.usage
             bag["end_metadata"] = {
                 "provider": result.provider, "model": result.model,

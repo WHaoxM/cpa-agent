@@ -133,17 +133,20 @@ def validate_review(payload, *, redact):
     return result
 
 
-def model_json(instruction, evidence, *, max_tokens, response_format=None, llm_factory):
+def model_json(instruction, evidence, *, max_tokens, response_format=None, output_function=None, llm_factory):
     """Use the existing model/budget client. Never silently slice source text."""
     body = encoded(evidence)
     if len(body) > 18000:
         raise ValueError('本轮资料超过读取范围，未生成；请缩小比较范围或精简练习说明后重试')
+    output = ({'output_function': output_function} if output_function is not None else
+              {'response_format': response_format or {'type': 'json_object'}})
     reply = llm_factory().chat_with_metadata(messages=[
         {'role': 'system', 'content': instruction +
          read_prompt("model-boundary")},
         {'role': 'user', 'content': body},
-    ], temperature=0.2, max_tokens=max_tokens, response_format=response_format or {'type': 'json_object'})
-    if reply.finish_reason not in (None, 'stop') or getattr(reply.context_status, 'fits', None) is False:
+    ], temperature=0.2, max_tokens=max_tokens, **output)
+    finished = reply.finish_reason == 'tool_calls' if output_function is not None else reply.finish_reason in (None, 'stop')
+    if not finished or getattr(reply.context_status, 'fits', None) is False:
         raise ValueError('本轮生成或读取范围不完整，未保存为完整结果；请缩小范围后重试')
     value = str(reply.text or '').strip()
     fenced = re.fullmatch(r'```(?:json)?\s*(.*?)\s*```', value, re.S | re.I)

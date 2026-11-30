@@ -354,10 +354,8 @@ def run_analysis_step(*, mysql, run_id, sid, repository, claim_token, invoke, pa
         result = validate_analysis(json.loads(fenced.group(1) if fenced else raw), context['roles'], allow_proposal=not plan, positioning_evidence=bank, require_grounding=True)
     except (ValueError, TypeError) as invalid:
         _log_analysis_rejection(run_id, 'first_candidate', invalid)
-        # Existing tool schemas are not OpenAI strict function schemas, so the
-        # tool loop cannot enable SDK JSON auto-parse. Reuse the established
-        # no-tool structured client for ONE grounded projection, never a new
-        # runner or an unbounded repair loop. Both calls share the usage ledger.
+        # One existing corrective call, with the same model and usage ledger.
+        # A named output function is a response encoding, not an executable tool.
         from .career_exploration import model_json
         repair_evidence = ({'read_evidence_and_student_message': json.loads(body)} if plan or row['round_id'] else
             {'student_message': row['message'],
@@ -365,11 +363,18 @@ def run_analysis_step(*, mysql, run_id, sid, repository, claim_token, invoke, pa
              'coverage':'与首轮相同的已读本人及方向原文依据；不重复画像解释、历史助手答复和资料包装；未截断原文。'})
         try:
             stage_format = None
+            output_function = None
             if not plan and not row['round_id']:
-                stage_format = answered_repair_format(bank) or exploration_repair_format(
-                    repair_evidence['positioning_evidence'], context['roles'])
+                stage_format = answered_repair_format(bank)
+                if stage_format is None:
+                    native = exploration_repair_format(repair_evidence['positioning_evidence'], context['roles'])
+                    output_function = {
+                        'name': 'return_career_exploration',
+                        'description': '返回本轮探索候选及引用片段，不执行操作或替学生作决定',
+                        'parameters': native['json_schema']['schema'],
+                    }
             projected = model_json(
-                analysis_instruction(bank, native_schema=bool(stage_format)) +
+                analysis_instruction(bank, native_schema=bool(stage_format or output_function)) +
                 '\n上次候选没有通过校验。不要复制或修补候选句子，只从给定原文重新组织简短结果，不补推断的个人行动。'
                 '先遵守学生本轮请求：只看起点或明确暂不生成计划时，proposal与review必须null。'
                 '只有学生明确要做尝试并提供时间时才给可修改方案；否则proposal必须null。'
@@ -377,12 +382,12 @@ def run_analysis_step(*, mysql, run_id, sid, repository, claim_token, invoke, pa
                 {**repair_evidence,
                  'validation_feedback': analysis_validation_feedback(invalid),
                  'comparison_contract': '每个已选方向只一条，role不得重复，总数不超过两个；多项联系放positioning.connections。'},
-                max_tokens=2400, response_format=stage_format)
+                max_tokens=2400, response_format=stage_format, output_function=output_function)
         except Exception as projection_error:
             _log_analysis_rejection(run_id, 'corrective_call', projection_error)
             raise
         try:
-            if stage_format is not None:
+            if stage_format is not None or output_function is not None:
                 projected = complete_positioning_envelope(projected)
             result = validate_analysis(projected, context['roles'], allow_proposal=not plan, positioning_evidence=bank, require_grounding=True)
         except (ValueError, TypeError) as invalid_correction:
