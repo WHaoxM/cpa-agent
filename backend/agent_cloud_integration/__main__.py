@@ -1,4 +1,4 @@
-"""Run the CPA-owned, loopback-only Ask candidate in Python 3.11+."""
+"""Run the CPA-owned, loopback-only candidate in Python 3.11+."""
 
 import os
 from pathlib import Path
@@ -40,6 +40,7 @@ def main() -> None:
 
     enable_resume_reports = os.environ.get("CPA_AGENT_CLOUD_RESUME_REPORTS") == "true"
     report_only = os.environ.get("CPA_AGENT_CLOUD_REPORT_ONLY") == "true"
+    task_only = os.environ.get("CPA_AGENT_CLOUD_TASK_ONLY") == "true"
     url = None
     try:
         port = loopback_port(_required("CPA_AGENT_CLOUD_LEARNING_ORIGIN"))
@@ -56,7 +57,11 @@ def main() -> None:
         if report_only and (not enable_resume_reports or "CPA_AGENT_CLOUD_LEARNING_DB_URL" in os.environ
                             or os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") == "true"):
             raise ValueError("报告专用模式需要启用报告，且不能配置学习数据库或附件")
-        if not report_only:
+        if task_only and (report_only or enable_resume_reports
+                          or "CPA_AGENT_CLOUD_LEARNING_DB_URL" in os.environ
+                          or os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") == "true"):
+            raise ValueError("任务专用模式不能与 Ask 候选或学习数据库同时配置")
+        if not report_only and not task_only:
             try:
                 url = make_url(_required("CPA_AGENT_CLOUD_LEARNING_DB_URL"))
             except (ArgumentError, ValueError):
@@ -82,14 +87,19 @@ def main() -> None:
             except (SQLAlchemyError, ValueError):
                 raise SystemExit("学习进度候选未启动：指定 MySQL 的只读连接不可用") from None
         enable_text_attachments = os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") == "true"
-        runtime = create_learning_progress_runtime(
-            mysql=database, tenant_id=TENANT, data_dir=data_dir,
-            enable_text_attachments=enable_text_attachments,
-            enable_resume_reports=enable_resume_reports,
-        )
+        if task_only:
+            from .task_step_budget import create_runtime
+
+            runtime = create_runtime(data_dir)
+        else:
+            runtime = create_learning_progress_runtime(
+                mysql=database, tenant_id=TENANT, data_dir=data_dir,
+                enable_text_attachments=enable_text_attachments,
+                enable_resume_reports=enable_resume_reports,
+            )
         app = create_private_cloud_edge(
             runtime, token=token, enable_text_attachments=enable_text_attachments,
-            enable_resume_reports=enable_resume_reports,
+            enable_resume_reports=enable_resume_reports, enable_task_steps=task_only,
         )
         uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False)
     finally:

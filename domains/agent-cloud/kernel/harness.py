@@ -166,9 +166,9 @@ class AgentHarness:
         )
         return record
 
-    async def run_turn(self, request: TurnRequest) -> PublicTurn:
+    async def run_turn(self, request: TurnRequest, *, include_memory: bool = True) -> PublicTurn:
         """Execute a turn to completion (or approval pause) and return folded PublicTurn."""
-        events = [ev async for ev in self.run_turn_stream(request)]
+        events = [ev async for ev in self.run_turn_stream(request, include_memory=include_memory)]
         turn_id = events[0].turn_id if events else "unknown"
         return fold_events_to_public_turn(thread_id=request.thread_id, turn_id=turn_id, events=events)
 

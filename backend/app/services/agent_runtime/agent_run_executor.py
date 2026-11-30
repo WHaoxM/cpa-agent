@@ -1129,22 +1129,35 @@ class AgentRunExecutor:
                         capability_id=_capability_skill_registry_id(capability),
                         plan_step_id=f"{run_id}:{plan['plan_version']}:{step['step_index']}",
                     )
-                    output = _invoke_subagent(
-                        safe_packet, Blackboard(), None,
-                        allow_tools=False,
-                        interaction_mode=InteractionMode.ASK,
-                        student_id=None,
-                        plan_tool_allowlist=set(),
-                        allow_artifact_commit=False,
-                        max_tokens=(
-                            min(2048, task_contract.budget.max_call_output_tokens)
-                            if task_contract is not None else 1024
-                        ),
-                        no_tool_output_token_cap=(
-                            min(2048, task_contract.budget.max_call_output_tokens)
-                            if task_contract is not None else 1024
-                        ),
-                    )
+                    candidate_release = runtime_release.get("cloud_task_step")
+                    if candidate_release is not None:
+                        from agent_cloud_integration.task_worker import execute_step
+
+                        output = execute_step(
+                            request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
+                            student_id=student_id, session_id=session_id, run_id=run_id,
+                            plan_version=plan["plan_version"], step_index=step["step_index"],
+                            contract=task_contract, task_usage=task_usage, message=safe_packet.goal,
+                            release=candidate_release,
+                            claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
+                        )
+                    else:
+                        output = _invoke_subagent(
+                            safe_packet, Blackboard(), None,
+                            allow_tools=False,
+                            interaction_mode=InteractionMode.ASK,
+                            student_id=None,
+                            plan_tool_allowlist=set(),
+                            allow_artifact_commit=False,
+                            max_tokens=(
+                                min(2048, task_contract.budget.max_call_output_tokens)
+                                if task_contract is not None else 1024
+                            ),
+                            no_tool_output_token_cap=(
+                                min(2048, task_contract.budget.max_call_output_tokens)
+                                if task_contract is not None else 1024
+                            ),
+                        )
                     reply_text = str(output.get("reply") or "").strip()
                     if not reply_text:
                         raise RuntimeError("read_only_answer_empty")
@@ -1425,6 +1438,7 @@ class AgentRunExecutor:
             ][:8]
             result = {
                 "verified_facts": output.get("verified_facts") or [],
+                **({"candidate_step": output["candidate_step"]} if "candidate_step" in output else {}),
                 "source_reads": source_reads,
                 "skill_versions": output.get("skill_versions") or [],
                 "tool_calls": _safe_tool_call_cards(output.get("tool_calls")),
@@ -1537,6 +1551,8 @@ class AgentRunExecutor:
                     step_index=int(step["step_index"]),
                     outcome="failed",
                     result={"reply_candidate_unverified": "", "verified_facts": [],
+                            **({"candidate_step": usage_ledger["candidate_step"]}
+                               if isinstance(usage_ledger, dict) and usage_ledger.get("candidate_step") else {}),
                             "source_reads": [], "tool_calls": _safe_tool_call_cards(
                                 (locals().get("output") or {}).get("tool_calls")
                                 if isinstance(locals().get("output"), dict) else [],
@@ -1917,6 +1933,12 @@ def _runtime_release(steps: list[dict], student_id: str, *, capability=None,
     if capability is not None and capability.execution_pipeline == 'student_task_v1':
         from .student_task import release_contract
         release['student_task'] = release_contract()
+        from .resource_access_policy import no_read_safe_goal
+        from agent_cloud_integration.task_worker import release_for_step
+
+        candidate = release_for_step(student_id, capability, steps, no_read_goal=no_read_safe_goal())
+        if candidate is not None:
+            release["cloud_task_step"] = candidate
     if "school-context" in selected:
         from .school_facts import _load_source, read_owner_school_context
         from ..db.mysql_client import get_mysql_client

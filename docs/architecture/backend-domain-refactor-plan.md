@@ -555,6 +555,8 @@ backend/agent_cloud_integration/
 ├── transport.py [受信回环调用端及原生 Ask/事件回读的私有入口]
 ├── text_attachment.py [原生只读工具；分页读当前回合的脱敏文本快照，不保存附件]
 ├── resume_report.py [原生只读工具；限本轮显式报告的状态、缺失章节与原限制]
+├── task_worker.py [受 MySQL 认领约束的任务步骤委托及用量回执]
+├── task_step_budget.py [宿主注入原生 ModelProvider；调用前检查、一次请求]
 └── learning_sidecar.py [Python 3.11 组合原生 Profile、ToolRegistry 和 ToolContext.actor]
 backend/app/
 ├── api/agent.py [原 JSON/SSE Ask 入口接线，复用旧会话租约、授权、幂等和持久化]
@@ -564,6 +566,7 @@ backend/app/
     │   └── personal_resources.py、tool_egress.py [委托同一学习记录读取器与脱敏规则]
     └── tools/career_data_read.py [原工具及策略，无候选接线]
 packages/python/cpa_platform/redaction.py [原文本脱敏规则原样下移，供两套进程共用]
+packages/python/cpa_platform/model_input_estimate.py [两套进程共用原保守文本估算]
 domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 ```
 
@@ -601,7 +604,15 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 - **运行中暂停的真实断点（基线 `39a6879c`）**：原 Vue「自动处理」提交新合成任务 `run_7ae209a9cfb14b8ebeab407b7949d4b3`。在实际 Celery 已认领且为 `planning` 时，从同一已认证浏览器发原暂停请求；服务端先返回 `pause_requested`，再保存计划第 1 版并进入 `paused`。刷新同会话手动点「恢复任务」，请求通过且直接派发，第二次认领后却停在 `planned/claimed`；MySQL 只存到事件 8，worker 明确报 `LangGraph checkpoint ended before MySQL run terminal state`。这次不是延迟派发或模型慢，而是同契约复用了已走到 END 的驱动检查点。
 - **检查点修复**：继续复用 LangGraph 1.2.9 的 `StateGraph.compile(checkpointer=...)`、`get_state`/`invoke` 与 MySQL saver 3.0.0 的原生 `thread_id`。只在宿主 worker 的当前认领内读同 owner 的最新 `run.resumed` 事件序号，给该次合法恢复一个确定的检查点命名空间。同一恢复重派仍取同一键，无恢复事件仍沿用原键；旧检查点、契约修订、MySQL 已完成计划/步骤、授权及预算护栏都保留。没有改通用 Agent Cloud 或业务域。
 - **修复后重放**：用新合成账号、同一真实队列 `cpa.agent.m8.inflight.qa` 和真实 Qwen，从原 Vue 提交 `run_0a841e6154364d96b60fe57706ddfe22`。在 `planning` 与 `running` 两次通过原控制 API 请求暂停，在原页面刷新后两次点击「恢复任务」；两次均由 HTTP 恢复直接派发，未启 Beat 或手工补派。持久事件 1–15 连续，只有一次 `run.plan_created`、一次 `run.step_started`；第二次暂停时已完成的步骤摘要在恢复到 `steps_completed` 后没有变化。MySQL 的契约和计划始终第 1 版，仅一个真实模型调用（1,974 token）、零工具调用、零写授权/成果，原生 LangGraph 三个 namespace 分别有 4/3/4 条检查点。原用户刷新可见「银纹清单」和待确认保存按钮；另一个账号读 run/事件或尝试恢复均 404。冻结 257 路由逐条一致；Playwright MCP 已验收，browser-use CLI 的 daemon 不可用。未用这次成功证明崩溃接管、取消或跟进改目标等效。
-- **预算仍是任务委托门槛**：原 `TaskBudget` 是每次模型调用与整任务的权威用量边界。锁定的 Agent Cloud Python `TurnBudget` 提供 `max_steps`、工具/深度上限与上下文/输出预留，不等同于它；`kernel/harness.py` 在原生 step 调用模型，`services/model/retry.py` 还允许首个 chunk 前重试。下一步先验证 `AgentCloudRuntime.create(model=…)` 的宿主 Provider 接缝能否按当前 claim 和持久剩余预算在请求前拦截、区分未知用量、回写逐次真实耗用。不能只对完成后总量做比较，或放宽原预算换取一个通过的任务。本轮三个合成账号、三个 run/会话、专属检查点、Redis 会话和队列已清理，隔离进程已停；未启动候选、不部署、不推送。
+- **预算是任务委托门槛**：原 `TaskBudget` 是每次模型调用与整任务的权威用量边界。锁定的 Agent Cloud Python `TurnBudget` 提供 `max_steps`、工具/深度上限与上下文/输出预留，不等同于它；`kernel/harness.py` 在原生 step 调用模型，`services/model/retry.py` 还允许首个 chunk 前重试。不能只对完成后总量做比较，或放宽原预算换取通过。上面的暂停/恢复验收所用三个合成账号、三个 run/会话、专属检查点、Redis 会话和队列已清理，隔离进程已停。
+
+**切片 F：持久任务的无资料答复步骤可以委托一次原生模型调用**。
+
+- **边界与复用**：沿用原 Vue「自动处理」和 `student-task`，只有试点账号、服务端已保存的单一 QA 步骤、明确禁止读取资料且无读取/写入授权才委托。不迁会话、outbox、计划、确认或状态。用锁定 Harness 的 Python 适配 `AgentCloudRuntime.create(model=…)`、`AgentProfile`、`ModelProvider.stream_chat`、原生 ItemEvent/用量；使用本机 OpenAI SDK 现成的 `max_retries=0` 禁用其内部重试，与关闭 Harness 重试分别生效。通用运行时仅开放可选的 SDK 重试参数及同步回合已有的 `include_memory` 开关，默认行为不变、没有 CPA 依赖；估算器从旧预算文件原样共享，不另造估算法，业务域无变更。
+- **预算与权威**：worker 读 MySQL 中现有契约与已核验用量，取单次和整任务剩余的输入、输出、调用数及当前步骤总量上限；回环调用前及接收后核验现有 claim 与账号世代。专用原生进程只接这一阶段的授权封包，在最终模型入参上先估算、后 dispatch，最多一次模型请求，没有工具、后台反思、LLM 压缩或外部 MCP。要求同一授权摘要的回执、原生最终用量和结束状态一致，逐次用量落回原账本；缺少真实 usage、上下文/输出截断或连接结果未知不发布成功、也不自动切回旧模型补跑。原控制、计划保存授权和最终结果仍由原 MySQL 权威处理。
+- **配置**：隔离 Python 3.11 候选与 worker 都显式设置 `CPA_AGENT_CLOUD_TASK_ONLY=true` 和原受信回环 origin/token；worker 另外限定 `CPA_AGENT_CLOUD_TASK_STUDENT`，并使用原明确 LLM provider/model 配置。专用进程没有数据库凭据，不能混配学习、附件或报告候选。已选择候选的计划指纹包含宿主适配版本；停开关前应先处理在途计划，不以切换运行时重跑不确定步骤。
+- **真实验收**：原 Vue `2212a11` + 无 Beat 的真实 Celery `cpa.agent.m8.taskcandidate.qa`、隔离 MySQL/Redis、真实 Qwen。原页面实际发送 `run_ab9fa686c0d14d0bb6373e3dbbb753aa`，「青瓷自习」在重开同一会话后显示，原生回合 `trn_c5fcad6a84e24fc6` 与 MySQL 一次已核验调用的 871 token 一致。发现原生同步入口默认仍会冻结记忆后，任务专用入口改用新线程和原生 `include_memory=False`，没有复用默认读取。最终对照从同一已认证浏览器走原 runs 入口，两个新原生线程均没有记忆快照；短输入 `run_ca5935ed52dc4bd1b3177b1b9a7087b4` 预检 1,781、预留 2,048，MySQL 与回合 `trn_131fce688a3c4431` 均为一次真实请求、826 token。只加文字的长输入 `run_b015e0deb70f40ec902d9924bfcdb025` 预检 13,297，超过单次输入 12,000（与预留之和仍低于 16,000 总额），在发模型请求前拒绝；原生回合 `trn_891720adab8442b1` 失败，无模型消息；MySQL 明确 0 次模型请求、0 token，最终 `partial / task_budget_exhausted`。两个任务都无工具、无写入成果。Playwright MCP 验收上述链路；browser-use CLI daemon 仍不可用。
+- **回撤**：候选进程保持监听，只关闭宿主 worker 试点；账户新建的无资料任务 `run_613ca17e6c664efca96434f10750a84d` 经旧 `llm_client.chat` 完成，不新增原生回合，也未重跑已选候选的步骤。冻结的 257 条 Flask 路由逐条一致；本轮隔离进程、合成账号、七个 run 和会话、Redis/检查点及该候选专属 SQLite 已清理。仍未验收带资料或多轮工具任务、未知用量接管及其他旧消费者；此切片不足以支持退役。
 
 **切片 C：带附件 Ask 的共存实证（`446dd3e4`）**。在旧路径和候选同启的隔离环境中，给配置中的学生用原 Vue `2212a11` 学习页记录新合成章节，从原 AI 助手显式引用 `career://me/learning-progress`，再用原文件输入上传一份合成 TXT。实际 `POST /api/agent/files` 返回 owner/session 下的 `ready`；文件事件重读连续返回 `queued → ingesting → ready`。同一次 Ask 请求同时带原学习引用、`attachment_ids` 和 document part；原 `supervisor` 用真实 Qwen 给出只存在于文件中的第二行「雪松档案-LK42-e22f53183」，刷新仍显示同一答复。此处是完整短 TXT 的内联，不是工具分页或异步 OCR 验收。
 

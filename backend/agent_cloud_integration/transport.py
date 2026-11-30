@@ -8,7 +8,7 @@ from secrets import compare_digest
 from urllib.parse import urlsplit
 
 from cpa_platform.auth_context import RequestScope
-from . import resume_report, text_attachment
+from . import resume_report, task_step_budget, text_attachment
 
 APP_ID = "cpa_learning_progress"
 TENANT = "cpa"
@@ -49,10 +49,10 @@ def loopback_port(origin: str) -> int:
 
 
 def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=False,
-                              enable_resume_reports=False):
+                              enable_resume_reports=False, enable_task_steps=False):
     """Expose only the native pilot paths to the trusted Flask process."""
     from edge.http_api import create_http_app
-    from contracts import ActorScope
+    from contracts import ActorScope, ExplicitContext, PermissionMode, TurnBudget, TurnRequest
     from starlette.requests import ClientDisconnect, Request
     from starlette.responses import JSONResponse
 
@@ -64,6 +64,8 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                                  text_attachment.validate_text, text_attachment.PAGE),
         resume_report.APP_ID: (enable_resume_reports, resume_report.BODY_FIELD,
                                resume_report.validate, resume_report.SOURCE),
+        task_step_budget.APP_ID: (enable_task_steps, task_step_budget.BODY_FIELD,
+                                  task_step_budget.ModelCall, task_step_budget.ACTIVE),
     }
 
     async def edge(scope, receive, send):
@@ -119,6 +121,21 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                     source = validate(payload.pop(field, None))
                     if any(spec[1] in payload for spec in bound_profiles.values()):
                         raise ValueError("multiple bound contexts")
+                    is_task = isinstance(source, task_step_budget.ModelCall)
+                    if is_task:
+                        if (path.endswith("/stream") or set(payload) - {"message", "idempotency_key"}
+                                or payload.get("idempotency_key") != "cpa-task-" + source.grant["phase"]
+                                or runtime.store.list_turns(actor, turn_thread)):
+                            raise ValueError("invalid bounded task request")
+                        task_request = TurnRequest(
+                            actor=actor, thread_id=turn_thread, app_id=task_step_budget.APP_ID,
+                            explicit_context=ExplicitContext(message=payload.get("message")),
+                            permission_mode=PermissionMode.READONLY, idempotency_key=payload["idempotency_key"],
+                            budget=TurnBudget.model_validate({
+                                "max_steps": 1, "max_tool_calls": 1, "max_subagent_depth": 0,
+                                "context": {"reserve_output_tokens": max(256, source.grant["output"])},
+                            }),
+                        )
                     native_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 except (ClientDisconnect, ValueError):
                     await JSONResponse({"detail": "Invalid bound context."}, status_code=400)(scope, receive, send)
@@ -136,8 +153,16 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                     return {"type": "http.request", "body": native_body, "more_body": False}
 
                 binding = context.set((actor.owner_key, turn_thread, source))
+
                 try:
-                    await native({**scope, "headers": clean_headers}, receive_native_body, send)
+                    if is_task:
+                        result = await runtime.harness.run_turn(task_request, include_memory=False)
+                        await JSONResponse(
+                            result.model_dump(mode="json"),
+                            headers={task_step_budget.RECEIPT_HEADER: json.dumps(source.receipt(), separators=(",", ":"))},
+                        )(scope, receive, send)
+                    else:
+                        await native({**scope, "headers": clean_headers}, receive_native_body, send)
                 finally:
                     context.reset(binding)
                 return
@@ -165,7 +190,8 @@ class LearningCloudClient:
         self.report_uri = report_uri
 
     def ask(self, *, thread_id: str | None, message: str, idempotency_key: str,
-            document_page: str | None = None, report_source: dict | None = None) -> tuple[str, dict]:
+            document_page: str | None = None, report_source: dict | None = None,
+            task_grant: dict | None = None) -> tuple[str, dict]:
         import httpx
 
         if thread_id is not None and not _THREAD.fullmatch(thread_id):
@@ -175,11 +201,15 @@ class LearningCloudClient:
         if (bool(self.report_uri) != bool(report_source)
                 or report_source and (document_page or thread_id or report_source.get("uri") != self.report_uri)):
             raise CloudPilotUnavailable("候选报告必须绑定本轮已核验来源")
+        if task_grant is not None and (document_page or report_source or thread_id):
+            raise CloudPilotUnavailable("候选步骤不能复用旧会话或其他来源")
         app_id, title = APP_ID, "学习进度"
         if document_page:
             app_id, title = text_attachment.APP_ID, "会话附件"
         elif report_source:
             app_id, title = resume_report.APP_ID, "简历诊断报告"
+        elif task_grant is not None:
+            app_id, title = task_step_budget.APP_ID, "受限任务步骤"
         try:
             with httpx.Client(base_url=self.origin, headers=self.headers, trust_env=False,
                               follow_redirects=False, timeout=httpx.Timeout(95, connect=3)) as http:
@@ -206,9 +236,14 @@ class LearningCloudClient:
                     turn_body[text_attachment.BODY_FIELD] = text_attachment.validate_text(document_page)
                 if report_source is not None:
                     turn_body[resume_report.BODY_FIELD] = resume_report.validate(report_source)
+                if task_grant is not None:
+                    turn_body = {"message": message, "idempotency_key": idempotency_key,
+                                 task_step_budget.BODY_FIELD: task_step_budget.validate_grant(task_grant)}
                 response = http.post(f"/v1/threads/{thread_id}/turns", json=turn_body)
                 response.raise_for_status()
                 payload = response.json()
+                if task_grant is not None and isinstance(payload, dict):
+                    payload["_cpa_task_receipt"] = json.loads(response.headers.get(task_step_budget.RECEIPT_HEADER, "null"))
         except (httpx.HTTPError, ValueError) as error:
             raise CloudPilotUnavailable("候选服务暂时无法完成本轮；未自动重试") from error
         if (not isinstance(payload, dict) or payload.get("thread_id") != thread_id

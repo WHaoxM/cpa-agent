@@ -1,0 +1,132 @@
+"""One native, text-only model call granted by the durable CPA worker."""
+
+from contextvars import ContextVar
+from hashlib import sha256
+import json
+import re
+from contextlib import aclosing
+
+APP_ID = "cpa_bounded_task_step"
+BODY_FIELD = "cpa_task_step_budget"
+RECEIPT_HEADER = "x-cpa-task-step-receipt"
+ACTIVE = ContextVar("cpa_task_step_budget", default=None)
+_USAGE = ("prompt_tokens", "completion_tokens", "total_tokens")
+
+
+def grant_digest(grant):
+    return sha256(json.dumps(grant, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def validate_grant(value):
+    caps = {"input": 1_000_000, "output": 2048, "total": 3_000_000}
+    if (not isinstance(value, dict) or set(value) != {*caps, "phase", "model", "tokenizer"}
+            or any(type(value[k]) is not int or not 1 <= value[k] <= cap for k, cap in caps.items())
+            or not isinstance(value["phase"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["phase"])
+            or not isinstance(value["model"], str) or not re.fullmatch(r"[\w./:-]{1,128}", value["model"], re.ASCII)
+            or value["tokenizer"] not in ("utf8_bytes_conservative", "tiktoken")):
+        raise ValueError("invalid task model grant")
+    return value
+
+
+class ModelCall:
+    def __init__(self, grant):
+        self.grant = validate_grant(grant)
+        self.attempts = 0
+        self.estimate = None
+        self.usage = None
+        self.finish = None
+        self.stop = None
+
+    def receipt(self):
+        return {
+            "grant": grant_digest(self.grant), "attempts": self.attempts,
+            "estimate": self.estimate, "output": self.grant["output"],
+            "usage": self.usage, "finish": self.finish, "stop": self.stop,
+        }
+
+    def refuse(self, code):
+        self.stop = code
+        raise RuntimeError(code)
+
+
+class BudgetedTaskModelProvider:
+    """Use the native provider once, after estimating the exact submitted messages."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    @property
+    def default_model(self):
+        return self._inner.default_model
+
+    @property
+    def supports_image_input(self):
+        return False
+
+    async def stream_chat(self, *, messages, tools, model=None, max_tokens=None):
+        from cpa_platform.model_input_estimate import estimate_chat_tokens
+
+        bound = ACTIVE.get()
+        if bound is None:
+            raise RuntimeError("task_model_grant_missing")
+        call = bound[2]
+        grant = call.grant
+        if call.attempts or call.stop or tools or (model or self.default_model) != grant["model"]:
+            call.refuse("task_model_grant_mismatch")
+        estimate, _ = estimate_chat_tokens(messages, model=grant["model"], tokenizer=grant["tokenizer"])
+        call.estimate = estimate
+        if estimate is None:
+            call.refuse("task_model_estimate_unavailable")
+        if estimate > grant["input"] or estimate + grant["output"] > grant["total"]:
+            call.refuse("turn_token_cap_exceeded")
+
+        call.attempts += 1
+        try:
+            async with aclosing(self._inner.stream_chat(
+                messages=messages, tools=[], model=grant["model"], max_tokens=grant["output"],
+            )) as stream:
+                async for chunk in stream:
+                    if chunk.kind == "usage" and chunk.usage and chunk.usage.authoritative:
+                        usage = {k: getattr(chunk.usage, k) for k in _USAGE}
+                        if call.usage is not None or not all(type(v) is int and v >= 0 for v in usage.values()):
+                            call.refuse("turn_token_usage_unverified")
+                        if (usage["prompt_tokens"] <= 0 or usage["total_tokens"] <= 0
+                                or usage["total_tokens"] < usage["prompt_tokens"] + usage["completion_tokens"]):
+                            call.refuse("turn_token_usage_unverified")
+                        call.usage = usage
+                    elif chunk.kind == "done":
+                        call.finish = chunk.finish_reason
+                    yield chunk
+        except Exception:
+            call.stop = call.stop or "turn_token_usage_unverified"
+            raise RuntimeError(call.stop) from None
+        if call.usage is None:
+            call.refuse("turn_token_usage_unverified")
+        if call.finish == "length":
+            call.refuse("model_output_truncated")
+        if (call.usage["prompt_tokens"] > grant["input"]
+                or call.usage["completion_tokens"] > grant["output"]
+                or call.usage["total_tokens"] > grant["total"]):
+            call.refuse("turn_token_cap_exceeded")
+        if call.finish != "stop":
+            call.refuse("task_model_result_incomplete")
+
+
+def create_runtime(data_dir):
+    from contracts import PermissionMode
+    from runtime import AgentCloudRuntime, AgentProfile
+    from services.model import ModelConfig, OpenAICompatibleProvider
+
+    profile = AgentProfile(
+        app_id=APP_ID, default_permission_mode=PermissionMode.READONLY,
+        system_prompt=("仅用本轮用户明确提供的信息和一般知识执行已授权的答复步骤。"
+                       "不读取资料、不调用工具、不声称执行了写入；直接完成用户要求的简短交付。"),
+    )
+    model = BudgetedTaskModelProvider(OpenAICompatibleProvider(ModelConfig.from_env(), max_retries=0))
+    runtime = AgentCloudRuntime.create(
+        data_dir=data_dir, model=model, profiles=[profile], enable_model_retry=False,
+        use_llm_compaction=False, enable_background_reflection=False, enable_scheduler=False,
+    )
+    for spec in runtime.tools.list_specs():
+        runtime.tools.unregister(spec.name)
+    return runtime

@@ -142,7 +142,7 @@ class ModelProvider(Protocol):
 class OpenAICompatibleProvider:
     """Streaming adapter for DeepSeek, DeepSeek-Reasoner, Qwen, OpenAI, vLLM, and Ollama."""
 
-    def __init__(self, config: ModelConfig) -> None:
+    def __init__(self, config: ModelConfig, *, max_retries: int | None = None) -> None:
         if not config.api_key:
             raise ValueError("Model API key is required (set AGENT_LLM_API_KEY or LLM_API_KEY).")
         self._config = config
@@ -150,6 +150,7 @@ class OpenAICompatibleProvider:
             api_key=config.api_key,
             base_url=config.base_url,
             timeout=config.timeout_seconds,
+            **({"max_retries": max_retries} if max_retries is not None else {}),
         )
 
     @property
