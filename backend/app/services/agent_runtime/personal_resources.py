@@ -11,11 +11,15 @@ import math
 import re
 from typing import Any
 
+from cpa_core.agent_bridge.learning_records import (
+    LEARNING_PROGRESS_URI, check_page as _check_page, learning_progress_summary,
+    page_coverage as _coverage, read_learning_progress,
+)
+
 from .tool_egress import redact_text
 
 
 ACTION_PLANS_URI = "career://me/action-plans"
-LEARNING_PROGRESS_URI = "career://me/learning-progress"
 SAVED_JOBS_URI = "career://me/saved-jobs"
 TARGET_ROLES_URI = "career://me/target-roles"
 PERSONAL_COLLECTION_URIS = frozenset({
@@ -32,23 +36,6 @@ def accepts_personal_resource(uri: str) -> bool:
 def _check_owner(student_id: str) -> None:
     if not student_id:
         raise PermissionError("缺少服务端学生身份")
-
-
-def _check_page(offset: int, limit: int) -> None:
-    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
-        raise ValueError("offset 必须是非负整数")
-    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 3:
-        raise ValueError("limit 必须为 1 至 3")
-
-
-def _coverage(total: int, offset: int, returned: int) -> dict:
-    next_offset = offset + returned
-    has_more = next_offset < total
-    return {
-        "total": total, "offset": offset, "returned": returned,
-        "complete": not has_more, "has_more": has_more,
-        "next_offset": next_offset if has_more else None,
-    }
 
 
 def _clean(value: Any) -> str:
@@ -74,7 +61,7 @@ def _summary(mysql, uri: str, student_id: str) -> dict:
     if uri == ACTION_PLANS_URI:
         sql = "SELECT COUNT(*) AS n, MAX(p.updated_at) AS changed " + _plan_filter()
     elif uri == LEARNING_PROGRESS_URI:
-        sql = "SELECT COUNT(*) AS n, MAX(updated_at) AS changed FROM learning_progress WHERE user_id=:sid"
+        return learning_progress_summary(mysql, student_id=student_id)
     elif uri == SAVED_JOBS_URI:
         sql = "SELECT COUNT(*) AS n, MAX(saved_at) AS changed FROM saved_job WHERE user_id=:sid"
     elif uri == TARGET_ROLES_URI:
@@ -302,6 +289,9 @@ def read_personal_resource(
 ) -> dict:
     """Read bounded pages; model-supplied owner IDs are never accepted."""
     _check_owner(student_id)
+    if uri == LEARNING_PROGRESS_URI:
+        return read_learning_progress(mysql, student_id=student_id, section=section,
+                                      offset=offset, limit=limit)
     _check_page(offset, limit)
     if _PLAN_URI.fullmatch(uri or ""):
         return _read_plan(mysql, student_id=student_id, uri=uri,
@@ -315,9 +305,6 @@ def read_personal_resource(
     if uri == ACTION_PLANS_URI:
         status = "draft"
         source_note = "仅为已保存的学习计划初稿，正文与建议未获外部事实核验。"
-    elif uri == LEARNING_PROGRESS_URI:
-        status = "recorded"
-        source_note = "仅为当前用户记录的学习进度；课程内容源需逐项核验。"
     else:
         status = "user_submitted"
         source_note = "用户记录的偏好/收藏，不代表岗位目录或来源已认证。"
@@ -337,23 +324,6 @@ def read_personal_resource(
         )
         data = [{"plan_id": r["plan_id"], "uri": f"{ACTION_PLANS_URI}/{r['plan_id']}",
                  "title": _clean(r.get("title")), "maturity": r.get("status"),
-                 "updated_at": str(r.get("updated_at") or "")}
-                for r in rows]
-    elif uri == LEARNING_PROGRESS_URI:
-        rows = mysql.fetch_all(
-            "SELECT lp.id,lp.course_id,lp.chapter_id,lp.progress,lp.completed,lp.updated_at,"
-            " c.course_id AS source_course_id,c.title AS course_title,"
-            "ch.title AS chapter_title,ch.id AS source_chapter_id "
-            "FROM learning_progress lp LEFT JOIN course c ON c.course_id=lp.course_id "
-            "LEFT JOIN chapter ch ON ch.id=lp.chapter_id AND ch.course_id=lp.course_id "
-            "WHERE lp.user_id=:sid ORDER BY lp.updated_at DESC,lp.id DESC "
-            "LIMIT :limit OFFSET :offset", params,
-        )
-        data = [{"record_id": r["id"], "course_id": r["course_id"],
-                 "chapter_id": r["chapter_id"], "course_title": _clean(r.get("course_title")),
-                 "chapter_title": _clean(r.get("chapter_title")),
-                 "progress": r.get("progress"), "completed": bool(r.get("completed")),
-                 "source_status": "course_and_chapter_found" if r.get("source_course_id") and r.get("source_chapter_id") else "source_missing",
                  "updated_at": str(r.get("updated_at") or "")}
                 for r in rows]
     elif uri == SAVED_JOBS_URI:

@@ -545,10 +545,14 @@ flowchart LR
 ```text
 domains/cpa-core/cpa_core/agent_bridge/
 ├── resources.py     [首批迁入原业务资料目录/分派，保持调用方身份和失败语义]
+├── learning_records.py [复用原本人学习进度读接口、章节来源、版本和分页]
+├── cloud_learning.py   [用原生 AgentProfile、ToolRegistry 和 ToolContext.actor 接入第一项只读能力]
 ├── 后续接线         [待证：复用公开 Profile、ToolContext 或已有安全 MCP 传输]
 └── 业务技能/上下文   [只按已存在且可验收的真实能力增量接入]
 backend/app/services/agent_runtime/
-└── resource_catalog.py [修改为 Flask 业务读取接线，保留旧导入和所有源读取器]
+├── resource_catalog.py [修改为 Flask 业务读取接线，保留旧导入和所有源读取器]
+└── personal_resources.py、tool_egress.py [委托同一学习记录读取器与脱敏规则]
+packages/python/cpa_platform/redaction.py [原文本脱敏规则原样下移，供两套进程共用]
 domains/agent-cloud/   [运行时、事件、工具注册、治理先复用，不在首批改内核]
 ```
 
@@ -557,6 +561,10 @@ domains/agent-cloud/   [运行时、事件、工具注册、治理先复用，�
 3. **切片 C**：逐一核对原会话与任务、事件、附件、确认/审批、幂等、在途任务和其他旧导入消费者。记录源版本与可回退安排；通过正常真实页面和重进核对后方可退役。未查到真实入口的能力不造演示；未验证的兼容/存储映射不声称完成。
 
 **切片 A 实施状态**：`agent_bridge/resources.py` 已承接目录归并与只读分派，Flask 接线仍注入原 5 个目录来源及原读取器；入口名、owner 参数、分页选择和原失败语义不变。真实隔离 Flask 工厂生成的全部 257 条 method/path/endpoint 与冻结表逐条相同（SHA-256 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`），不是页面或新运行时验收。本切片尚未接入候选运行时、MCP 端点或改默认路由。
+
+**切片 B 已有证据**：原 Flask strict 会话通过 CSRF、真实账号登录及 `/api/auth/me` 确认两个独立合成学生；实际 `POST /api/learning/learning/progress` 只写本人。本机独立 Python 3.11 环境按仓内依赖范围安装 MCP 2.3.0，并复用 `AgentCloudRuntime.create`、原生 Profile 与工具注册；工具从 `ToolContext.actor` 取当前账号，拒绝在模型参数传 owner。候选只接本人学习进度，Flask 原消费者同用 `learning_records.py`，保留课程/章节来源、版本、分页与原脱敏。实际 Qwen `qwen-plus` 调用工具获得 `recorded`，回答了此次合成章节标记「北窗-27」。原生 `run_turn_stream` 产生 37 个事件（包含工具开始/完成、消息增量、回合完成）；重开 SQLite 读取同一 `thr_6413d106bd7c4b31` / `trn_4035b5c8a0d14c6f`，核对 ID/顺序、完成状态和回复，另一个真实认证账号读不到 thread 或 turn。MySQL 确认本人进度记录 `2`、课程 `m8_learning_fixture_mx3katb3` 的章节 `3`、进度 100、完成标记 1；旧读取也返回 `course_and_chapter_found`。候选结果不是之前业务记录或假模型。257 条冻结路由及摘要再次一致。
+
+**切片 B 未完成**：本次由隔离驱动把经真实 `/api/auth/me` 核验的 Principal 映射给原生 SDK，验证的不是 AI 助手页面、Flask 到候选的持续可信传输、HTTP SSE 或退役兼容。原生持久工具事件含已脱敏的状态和覆盖，但没有把工具内部 `source_refs` 投影出来；页面接入前应使用现有可见字段，仅映射可证明的出处，不从文案补造。隔离 Flask 已停，两个合成账号真实登出并验证 401，专属 MySQL 行已回收；宿主拒删本轮唯一 SQLite 文件，仍只留在 `output/agent-cloud-m0-qa/m8-runtime/native-learning-slice/agent_cloud.db`。Python 3.11 环境保留供本阶段接线；不触既有运行环境。
 
 ---
 
