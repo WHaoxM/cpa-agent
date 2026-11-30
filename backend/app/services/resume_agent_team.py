@@ -6,16 +6,12 @@ The older synchronous L0 path keeps its existing all-in-one behavior.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any, Dict
 
-
-@dataclass(frozen=True)
-class DocumentArtifact:
-    text: str
-    blocks: list
-    metadata: dict
-    engine: str
+from cpa_core.domains.document_intelligence.extraction.document_evidence import (
+    DocumentArtifact,
+    assemble_document_evidence,
+)
 
 
 class DocumentAgent:
@@ -66,15 +62,4 @@ class EvidenceAgent:
     """Assemble verifiable source blocks and page coverage; never score."""
 
     def run(self, document: DocumentArtifact, profile: Dict[str, Any]) -> dict:
-        blocks = [{"block_id": block.block_id, "text": block.text,
-                   "page": block.page + 1 if block.page is not None else None,
-                   "block_type": block.block_type}
-                  for block in document.blocks]
-        page_count = document.metadata.get("pages") or document.metadata.get("page_count")
-        observed = sorted({block["page"] for block in blocks
-                           if block["text"].strip() and block["page"] is not None})
-        missing = [page for page in range(1, int(page_count) + 1) if page not in observed] if page_count else []
-        return {"blocks": blocks, "page_count": page_count, "observed_pages": observed,
-                "missing_pages": missing, "engine": document.engine,
-                "coverage": "partial" if missing else "unverified", "accuracy_verified": False,
-                "profile_field_count": len(profile)}
+        return assemble_document_evidence(document, profile)

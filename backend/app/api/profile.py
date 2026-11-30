@@ -7,6 +7,7 @@ import uuid
 import re
 import errno
 from cpa_core.domains.identity.api import identity_service
+from cpa_core.domains.document_intelligence.upload import UnsupportedResumeFormat, save_resume_upload
 
 from flask import request, jsonify
 from sqlalchemy.exc import SQLAlchemyError
@@ -86,28 +87,13 @@ def upload_resume():
             return scope_error_response(e)
 
     filename = file.filename
-    file_ext = filename.rsplit('.', 1)[-1].lower() if '.' in filename else 'pdf'
-
-    # ── 文件类型白名单校验 ──
-    ALLOWED_EXTENSIONS = {'pdf', 'docx', 'doc', 'txt', 'png', 'jpg', 'jpeg', 'bmp', 'webp', 'tiff', 'tif'}
-    if file_ext not in ALLOWED_EXTENSIONS:
-        return jsonify({"success": False, "error": f"不支持的文件格式: {file_ext}，仅支持 {', '.join(sorted(ALLOWED_EXTENSIONS))}"}), 400
-
-    # ── D-06: 持久化保存文件 ──
     import os
     from ..config import Config
-    upload_dir = os.path.join(Config.UPLOAD_FOLDER, student_id)
-    save_path = os.path.join(upload_dir, f"resume_{uuid.uuid4().hex[:8]}{os.path.splitext(filename)[1] or '.pdf'}")
     try:
-        os.makedirs(upload_dir, exist_ok=True)
-        file.save(save_path)
+        save_path = save_resume_upload(file, upload_root=Config.UPLOAD_FOLDER, student_id=student_id)
+    except UnsupportedResumeFormat as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
     except OSError as exc:
-        try:
-            os.remove(save_path)
-        except FileNotFoundError:
-            pass
-        except OSError as cleanup_error:
-            logger.warning("简历上传残留清理失败: %s", cleanup_error)
         return _resume_storage_error(exc, "durable_file")
 
     logger.info(f"简历上传: student_id={student_id}, filename={filename}, saved={save_path}")

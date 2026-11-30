@@ -226,11 +226,56 @@ backend/
 | Milestone | 目标业务域 | 主要迁入源码与归属资产 | 验收标准 |
 |---|---|---|---|
 | **M2** | **`identity`** | 登录鉴权、用户表/Profile API 与 Service | 257 条路由一致，独立真实登录、本人读写重读、CSRF 拒绝和登出见上文 |
-| **M3** | **`document_intelligence`** | 简历/文档上传解析、`pipeline/entity_extractor`（更名归位）、原 `config/` 里的 `dictionary_loader` / `schema_loader` 与对应词典资产 | 上传/解析/抽取链路测试绿灯 + `config/` 不再混放文档词典 |
+| **M3** | **`document_intelligence`** | 文档解析、简历结构及证据、文档专属词典与冻结 schema | 真实上传、Celery、同一 owner 候选及刷新重读，不把解析完成冒充准确 |
 | **M4** | **`knowledge_graph`** | Neo4j 图谱构建、技能-岗位-课程关联、混合检索（`hybrid_retrieve`） | Docker Neo4j/MySQL 启动后 `test_hybrid_retrieve_explain.py` 绿灯 |
 | **M5** | **`career_intelligence`** | 地域市场舆情分析、行业职业岗位分析、岗位探索 API/Service 与对应 Prompt 资产 | 对应探索类接口 + 单元测试绿灯 |
 | **M6** | **`career_navigation`** | 职途导航核心（结构化职业报告、成长路径规划、AI 面试指导、陪伴/实战项目）+ 对应 Prompt/问卷资产 | 报告生成/读取/权限隔离测试绿灯 |
 | **M7** | **`learning_growth`** | 能力自评、技能提升学习资源、成果/心仪岗位存档 | 成长与成果类接口 + 单元测试绿灯 |
+
+#### M3 · 文档智能域（当前 Goal）
+
+基线 `7790dd0a`。实际入口是职途导航 → `POST /api/profile/student/upload?async=1` → `pipeline_resume_dispatch` → `cpa.pipeline.resume`。`/api/pipeline/ext/parse/upload/resume` 是另一条入口，不能代替职途导航主旅程验收。保留 Flask 路由及 owner 检查、任务 outbox/lease/trace、确认和画像写入原位；只迁入文档算法、输入保存机制、候选结构和来源证据、专属加载器与资产。
+
+```mermaid
+flowchart LR
+  UI[职途导航真实文件选择与上传] --> Input[校验本人 / 保存合成文档]
+  Input --> Intent[202 + 持久 task_id]
+  Intent --> Parse[原 CPU/OCR 解析 → 正文/块/覆盖]
+  Parse --> Shape[真实模型结构化 + 现有实体衔接]
+  Shape --> Candidate[候选而非已确认画像]
+  Candidate --> Refresh[刷新持久读取同一 owner/task/覆盖]
+```
+
+```mermaid
+flowchart LR
+  subgraph Keep[保留后端编排]
+    Flask[原 profile Blueprint] --> Outbox[MySQL owner/outbox 与 trace]
+    Outbox --> Queue[原 cpa.pipeline / Celery]
+    Queue --> Worker[原 L0 任务体]
+  end
+  Worker --> Legacy[原解析与结构模块的薄兼容入口]
+  Legacy --> Domain[document_intelligence 解析、结构、证据]
+  Domain --> Parser[复用现行 MinerU/PyMuPDF/DOCX/TXT 适配]
+  Domain --> Assets[域专属词典和冻结 schema]
+  Legacy --> Ports[宿主传入原提示词/规则/模型及实体链接]
+  Worker --> Result[原任务 MySQL 结果与 owner 读取]
+```
+
+```text
+domains/cpa-core/cpa_core/domains/document_intelligence/
+├── upload.py                  [迁入 owner 已授权后的白名单、原始文件持久化]
+├── parsing/                   [迁入现行 L0 原文解析、PDF 能力/侧车、版面、DOCX/DOC]
+├── extraction/                [迁入简历结构、技能/实体提及和证据组装]
+├── {dictionary_loader,schema_loader}.py [迁入专属加载和缓存]
+└── assets/{dictionaries,schemas}/       [迁入专属 YAML 与冻结 JSON，字节不改]
+backend/
+├── app/{pipeline/entity_extractor,utils}/ [旧解析、结构模块提供薄兼容]
+├── config/{dictionary_loader,schema_loader}.py [保留旧调用和跨域共享词典]
+└── app/{api/profile.py,services/pipeline_resume_jobs.py} [原授权与任务契约不变]
+```
+
+- **边界与复用**：沿用 `resume_agent_team` 的实际 Document → Structure → Entity → Evidence，不构建新的 Agent/Harness 通用设施。锁定 DeepSeek Harness `ce7073d512` 的原生文件工具处理的是 workspace 读取，本域负责星途候选简历加工和确认前证据；不接管该原生工具。遵照既有适配与版本锁，复用 [MinerU 输出契约](https://github.com/opendatalab/MinerU/blob/master/docs/en/reference/output_files.md)、[PyMuPDF 文本接口](https://pymupdf.readthedocs.io/en/latest/recipes-text.html) 和现有 Mammoth/python-docx，不升级、不替换解析逻辑。领域只纳入专属词典 `skill_extractor_lexicon`、`llm_skill_aux`、`entity_patterns` 和三份抽取 schema；图谱种子、岗位词典、跨域隐私词典及角色资产保持原位。
+- **实施及验收**：先完整挪动无反向宿主依赖的解析和专属资产，再挪结构化/实体提及与证据，保留实体链接服务和配置来源由宿主注入。运行时使用同一隔离 QA，仅合成资料；用现有 `2212a11` 职途导航（已检查真实上传代码、尚待浏览器证明）上传，核对 worker、源页/正文覆盖和候选回读。没有真实模型结果则不写通过；不擅自确认或生成后续画像。不照搬旧 pytest 条目。
 
 每个域的标准目录模板（保持极简扁平，不套娃）：
 ```text
