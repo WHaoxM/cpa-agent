@@ -595,17 +595,29 @@ def _run_recorded_supervisor_turn(
             require_authoritative=require_authoritative_session,
             session_context=getattr(session, "context", None),
         )
+        attachment_page = None
+        if candidate is not None and candidate.attachment_id:
+            from agent_cloud_integration.flask_ask import prepared_text_page
+
+            attachment_page = prepared_text_page(
+                file_id=candidate.attachment_id, student_id=student_id,
+                session_id=session_id, prepared=prepared,
+            )
+            if attachment_page is None:
+                candidate = None  # Outside the short-TXT slice; no candidate call was made.
         if candidate is not None:
-            from agent_cloud_integration.flask_ask import run_learning_turn
+            from agent_cloud_integration.flask_ask import run_learning_turn, run_text_attachment_turn
 
             state = session_mgr.get_session(session_id)
             if not state or state.student_id != student_id:
                 raise LookupError("会话不存在或无访问权限")
-            data_dict, _result = run_learning_turn(
-                candidate, message=message, session_id=session_id, context=state.context, prepared=prepared,
+            execute = run_text_attachment_turn if attachment_page is not None else run_learning_turn
+            inputs = {"page": attachment_page} if attachment_page is not None else {"prepared": prepared}
+            data_dict, _result = execute(
+                candidate, message=message, session_id=session_id, context=state.context, **inputs,
                 admitted_key_sha256=idempotency_claim.key_sha256 if idempotency_claim is not None else None,
             )
-            engine = "agent_cloud_learning"
+            engine = "agent_cloud_attachment" if attachment_page is not None else "agent_cloud_learning"
         else:
             data_dict, _result = _run_supervisor(
                 message, session_id, session, session_mgr,

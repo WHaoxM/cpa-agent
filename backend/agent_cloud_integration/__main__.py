@@ -72,8 +72,12 @@ def main() -> None:
                 raise ValueError
         except (SQLAlchemyError, ValueError):
             raise SystemExit("学习进度候选未启动：指定 MySQL 的只读连接不可用") from None
-        runtime = create_learning_progress_runtime(mysql=database, tenant_id=TENANT, data_dir=data_dir)
-        app = create_private_cloud_edge(runtime, token=token)
+        enable_text_attachments = os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") == "true"
+        runtime = create_learning_progress_runtime(
+            mysql=database, tenant_id=TENANT, data_dir=data_dir,
+            enable_text_attachments=enable_text_attachments,
+        )
+        app = create_private_cloud_edge(runtime, token=token, enable_text_attachments=enable_text_attachments)
         uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False)
     finally:
         engine.dispose()

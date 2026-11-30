@@ -1,6 +1,7 @@
 """Flask host wiring for one explicitly scoped Ask resource."""
 
 import os
+from pathlib import PurePath
 import uuid
 
 from flask import has_request_context
@@ -10,6 +11,7 @@ from cpa_core.career_resources.learning_records import LEARNING_PROGRESS_URI
 
 from app.services.agent_runtime.egress_pipeline import project_turn
 
+from . import text_attachment
 from .transport import CloudPilotUnavailable, LearningCloudClient, THREAD_CONTEXT_KEY, TOOL
 
 
@@ -19,22 +21,88 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
     owner = os.environ.get("CPA_AGENT_CLOUD_LEARNING_STUDENT")
     if not owner or scope.student_id != owner or scope.principal.source != "account":
         return None
-    if (interaction_mode != "ask" or plan_mode or confirmed_constraints or attachment_ids
+    if (interaction_mode != "ask" or plan_mode or confirmed_constraints
             or voice_turn_id or use_memory is True or not message or not isinstance(content_parts, list)):
         return None
-    if not all(isinstance(p, dict) and p.get("type") in {"text", "resource_ref"} for p in content_parts):
+    if not all(isinstance(p, dict) for p in content_parts):
         return None
-    refs = [p.get("uri") for p in content_parts if p.get("type") == "resource_ref"]
-    if refs != [LEARNING_PROGRESS_URI]:
+    selected_attachment = None
+    if attachment_ids:
+        if (os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") != "true"
+                or not isinstance(attachment_ids, list) or len(attachment_ids) != 1
+                or not isinstance(attachment_ids[0], str)
+                or not all(p.get("type") in {"text", "document"} for p in content_parts)):
+            return None
+        documents = [p.get("file_id") for p in content_parts if p.get("type") == "document"]
+        if documents != attachment_ids or not attachment_ids[0]:
+            return None
+        selected_attachment = attachment_ids[0]
+    elif (not all(p.get("type") in {"text", "resource_ref"} for p in content_parts)
+            or [p.get("uri") for p in content_parts if p.get("type") == "resource_ref"] != [LEARNING_PROGRESS_URI]):
         return None
     if (not has_request_context() or not current_user.is_authenticated
             or current_user.id != owner or current_user.row["role"] != "student"):
         return None
     try:
         return LearningCloudClient(os.environ.get("CPA_AGENT_CLOUD_LEARNING_ORIGIN", ""),
-                                   os.environ.get("CPA_AGENT_CLOUD_LEARNING_TOKEN", ""), scope)
+                                   os.environ.get("CPA_AGENT_CLOUD_LEARNING_TOKEN", ""), scope,
+                                   attachment_id=selected_attachment)
     except (ValueError, PermissionError) as error:
         raise CloudPilotUnavailable("候选服务尚未完成本地配置") from error
+
+
+def prepared_text_page(*, file_id, student_id, session_id, prepared):
+    """Read only the original mounted, complete, explicitly attached TXT."""
+    from app.services.agent_runtime.media.document_access import assert_document_access, read_window
+    from app.services.agent_runtime.media.file_store import get_agent_file_service
+    from cpa_platform.redaction import redact_text
+
+    if (prepared.get("turn_file_ids") != [file_id] or prepared.get("mount_errors")
+            or prepared.get("verified_resource_refs") or prepared.get("verified_task_refs")):
+        return None
+    meta = get_agent_file_service().get(file_id)
+    if (not meta or meta.get("student_id") != student_id or meta.get("session_id") != session_id
+            or meta.get("status") != "ready"
+            or PurePath(str(meta.get("filename") or "")).suffix.lower() != ".txt"
+            or type(meta.get("size_bytes")) is not int
+            or not 0 < meta["size_bytes"] <= text_attachment.MAX_BYTES):
+        return None
+    try:
+        assert_document_access(file_id, student_id=student_id, session_id=session_id)
+    except PermissionError as error:
+        raise LookupError("附件不存在或无访问权限") from error
+    window = read_window(file_id, max_chars=text_attachment.MAX_CHARS)
+    if not window.complete or window.has_more or not 0 < window.total_chars <= text_attachment.MAX_CHARS:
+        return None
+    page = redact_text(window.text, max_len=None)
+    return page if page.strip() and len(page) <= text_attachment.MAX_CHARS else None
+
+
+def run_text_attachment_turn(client, *, message, session_id, context, page, admitted_key_sha256=None):
+    _, native = client.ask(
+        thread_id=None, message=message,
+        idempotency_key="cpa-attachment-" + (admitted_key_sha256 or uuid.uuid4().hex),
+        document_page=page,
+    )
+    source = text_attachment.digest(page)
+    has_receipt = any(
+        isinstance(call, dict) and call.get("tool") == text_attachment.TOOL
+        and call.get("ok") is True and not call.get("truncated")
+        and isinstance(call.get("ui_view"), dict)
+        and call["ui_view"].get("complete") is True and call["ui_view"].get("sha256") == source
+        for call in native.get("tool_calls") or []
+    )
+    completed = native.get("status") == "completed" and has_receipt and bool(native.get("reply"))
+    public = project_turn({
+        "session_id": session_id, "turn_id": native["turn_id"],
+        "engine": "agent_cloud_attachment", "interaction_mode": "ask",
+        "turn_status": "completed" if completed else "partial",
+        "reply": native["reply"] if completed else "没有核验到本轮附件的完整读取结果，请重新附上文件重试。",
+        "tool_calls": [{"tool_name": text_attachment.TOOL, "status": "done" if has_receipt else "unavailable"}],
+    }).to_dict()
+    # An attachment is scoped to one native call; never reuse its thread for
+    # another document or the normal learning context.
+    return public, {"_next_session_context": {**(context or {}), "interaction_mode": "ask"}}
 
 
 def run_learning_turn(client, *, message, session_id, context, prepared,

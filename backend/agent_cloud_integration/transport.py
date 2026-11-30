@@ -7,6 +7,7 @@ from secrets import compare_digest
 from urllib.parse import urlsplit
 
 from cpa_platform.auth_context import RequestScope
+from . import text_attachment
 
 APP_ID = "cpa_learning_progress"
 TENANT = "cpa"
@@ -41,9 +42,10 @@ def loopback_port(origin: str) -> int:
     return port
 
 
-def create_private_cloud_edge(runtime, *, token: str):
+def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=False):
     """Expose only the native pilot paths to the trusted Flask process."""
     from edge.http_api import create_http_app
+    from contracts import ActorScope
     from starlette.responses import JSONResponse
 
     _require_token(token)
@@ -72,13 +74,37 @@ def create_private_cloud_edge(runtime, *, token: str):
             await JSONResponse({"detail": "Not found."}, status_code=404)(scope, receive, send)
             return
         identity_headers = {b"authorization", b"x-cpa-student-id",
-                            b"x-actor-user-id", b"x-actor-tenant-id", b"x-actor-role"}
+                            b"x-actor-user-id", b"x-actor-tenant-id", b"x-actor-role",
+                            text_attachment.HEADER}
         forwarded = [(k, v) for k, v in headers if k.lower() not in identity_headers]
         forwarded.extend([
             (b"x-actor-user-id", owner.encode("ascii")),
             (b"x-actor-tenant-id", TENANT.encode("ascii")),
             (b"x-actor-role", b"user"),
         ])
+        pages = [v for k, v in headers if k.lower() == text_attachment.HEADER]
+        turn_thread = path.split("/")[3] if method == "POST" and _TURN_PATH.fullmatch(path) else None
+        if turn_thread and (pages or enable_text_attachments):
+            actor = ActorScope(tenant_id=TENANT, user_id=owner, role="user")
+            thread = runtime.store.get_thread(actor, turn_thread)
+            needs_page = thread is not None and thread.app_id == text_attachment.APP_ID
+            if needs_page or pages:
+                try:
+                    if not enable_text_attachments or not needs_page or len(pages) != 1:
+                        raise ValueError
+                    page = text_attachment.decode_page(pages[0])
+                except ValueError:
+                    await JSONResponse({"detail": "Invalid mounted text context."}, status_code=400)(scope, receive, send)
+                    return
+                binding = text_attachment.PAGE.set((actor.owner_key, turn_thread, page))
+                try:
+                    await native({**scope, "headers": forwarded}, receive, send)
+                finally:
+                    text_attachment.PAGE.reset(binding)
+                return
+        elif pages:
+            await JSONResponse({"detail": "Invalid mounted text context."}, status_code=400)(scope, receive, send)
+            return
         await native({**scope, "headers": forwarded}, receive, send)
 
     return edge
@@ -87,7 +113,7 @@ def create_private_cloud_edge(runtime, *, token: str):
 class LearningCloudClient:
     """Construct new host-owned headers; browser headers are never forwarded."""
 
-    def __init__(self, origin: str, token: str, scope: RequestScope):
+    def __init__(self, origin: str, token: str, scope: RequestScope, *, attachment_id: str | None = None):
         _require_token(token)
         loopback_port(origin)
         if (scope.principal.source != "account" or scope.principal_id != scope.student_id
@@ -96,28 +122,36 @@ class LearningCloudClient:
         self.origin = origin.rstrip("/")
         self.owner_key = f"{TENANT}:{scope.student_id}"
         self.headers = {"Authorization": "Bearer " + token, "X-CPA-Student-Id": scope.student_id}
+        self.attachment_id = attachment_id
 
-    def ask(self, *, thread_id: str | None, message: str, idempotency_key: str) -> tuple[str, dict]:
+    def ask(self, *, thread_id: str | None, message: str, idempotency_key: str,
+            document_page: str | None = None) -> tuple[str, dict]:
         import httpx
 
         if thread_id is not None and not _THREAD.fullmatch(thread_id):
             raise CloudPilotUnavailable("候选会话绑定无效")
+        if bool(self.attachment_id) != bool(document_page) or (document_page and thread_id):
+            raise CloudPilotUnavailable("候选附件必须绑定本轮已核验文本")
+        app_id = text_attachment.APP_ID if document_page else APP_ID
         try:
             with httpx.Client(base_url=self.origin, headers=self.headers, trust_env=False,
                               follow_redirects=False, timeout=httpx.Timeout(95, connect=3)) as http:
                 if not thread_id:
                     response = http.post("/v1/threads", json={
-                        "app_id": APP_ID, "permission_mode": "readonly", "title": "学习进度",
+                        "app_id": app_id, "permission_mode": "readonly",
+                        "title": "会话附件" if document_page else "学习进度",
                     })
                     response.raise_for_status()
                     thread = response.json()
                     thread_id = thread.get("thread_id") if isinstance(thread, dict) else None
                     if (not isinstance(thread_id, str) or not _THREAD.fullmatch(thread_id)
-                            or thread.get("app_id") != APP_ID
+                            or thread.get("app_id") != app_id
                             or thread.get("owner_key") != self.owner_key
                             or thread.get("permission_mode") != "readonly"):
                         raise CloudPilotUnavailable("候选会话归属未通过核验")
-                response = http.post(f"/v1/threads/{thread_id}/turns", json={
+                turn_headers = ({"X-CPA-Mounted-Text": text_attachment.encode_page(document_page)}
+                                if document_page else {})
+                response = http.post(f"/v1/threads/{thread_id}/turns", headers=turn_headers, json={
                     "message": message,
                     "permission_mode": "readonly",
                     "idempotency_key": idempotency_key,
