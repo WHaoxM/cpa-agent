@@ -59,17 +59,21 @@ class PromptRegistry:
                     raise PromptRegistryError(f"runtime_route 引用未知 prompt_id: {unknown}")
                 self._runtime_routes[key] = dict(route)
 
+    def _repo_asset_path(self, relative: str) -> Path:
+        """Resolve a registered repository asset; hosts may supply a domain path."""
+        return self._prompts_dir / relative
+
     def _validate_entry_files(self, prompt_id: str, entry: Dict[str, Any]) -> None:
         for layer in ("base", "tone"):
             rel = entry.get(layer)
             if not rel:
                 raise PromptRegistryError(f"prompt_id={prompt_id} 缺少 {layer}")
-            path = self._prompts_dir / str(rel)
+            path = self._repo_asset_path(str(rel))
             if not path.is_file():
                 raise PromptRegistryError(f"Prompt 文件不存在: {path}")
         declared = set(entry.get("variables") or [])
         for layer in ("base", "tone"):
-            text = (self._prompts_dir / str(entry[layer])).read_text(encoding="utf-8")
+            text = self._repo_asset_path(str(entry[layer])).read_text(encoding="utf-8")
             for name in _extract_format_fields(text, prompt_id=prompt_id):
                 root = name.split(".", 1)[0].split("[", 1)[0]
                 if root and root not in declared:
@@ -101,7 +105,7 @@ class PromptRegistry:
             ws_tone = ws / "overrides" / "prompts" / repo_tone_rel
             if ws_tone.is_file():
                 return ws_tone
-        return self._prompts_dir / repo_tone_rel
+        return self._repo_asset_path(repo_tone_rel)
 
     def load(self, prompt_id: str, **variables: Any) -> str:
         """加载并组装 prompt: base + tone, 再填充变量"""
@@ -111,7 +115,7 @@ class PromptRegistry:
         base_rel = entry["base"]
         tone_rel = entry["tone"]
 
-        base = self._read_file(self._prompts_dir / base_rel)
+        base = self._read_file(self._repo_asset_path(base_rel))
         tone = self._read_file(self._resolve_tone_path(prompt_id, tone_rel))
 
         prompt = base.rstrip() + "\n\n" + tone.rstrip() + "\n"
@@ -144,7 +148,7 @@ class PromptRegistry:
         for layer in ("base", "tone"):
             relative = str(entry[layer])
             path = (
-                self._prompts_dir / relative
+                self._repo_asset_path(relative)
                 if layer == "base"
                 else self._resolve_tone_path(prompt_id, relative)
             )

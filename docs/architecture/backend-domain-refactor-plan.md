@@ -229,7 +229,7 @@ backend/
 | **M3** | **`document_intelligence`** | 文档解析、简历结构及证据、文档专属词典与冻结 schema | 真实上传、Celery、同一 owner 候选及刷新重读，不把解析完成冒充准确 |
 | **M4** | **`knowledge_graph`** | Neo4j 公共/个人分区、岗位技能课程投影、混合检索 | 真实隔离图和数据库、页面与刷新重读；混合各来源分别记录 |
 | **M5** | **`career_intelligence`** | 地域市场舆情分析、行业职业岗位分析、岗位探索 API/Service 与对应 Prompt 资产 | 真实职业探索入口、来源状态与结果刷新重读 |
-| **M6** | **`career_navigation`** | 职途导航核心（结构化职业报告、成长路径规划、AI 面试指导、陪伴/实战项目）+ 对应 Prompt/问卷资产 | 报告生成/读取/权限隔离测试绿灯 |
+| **M6** | **`career_navigation`** | 本人工作台、结构化报告、路径资料及本域 Prompt；面试/陪伴/实战按实际入口归属 | 对照真实职途导航和报告读回、来源/归属、冻结 257 路由 |
 | **M7** | **`learning_growth`** | 能力自评、技能提升学习资源、成果/心仪岗位存档 | 成长与成果类接口 + 单元测试绿灯 |
 
 #### M3 · 文档智能域（已交付）
@@ -405,6 +405,56 @@ cpa-xingtu/                                             [复用原版组件、�
 **当前验收结论 `c54be6ed`**：新的独立 CLI + Playwright MCP 在实际 `2212a11:5194 → c54be6ed:5109` 再现职业舆图/不可核验市场状态、本人探索、比较两方向及刷新回读。唯一分析 `exp_92fd73fedf884769a2b144fd` / `run_e3ac8eaacc0d490da2a3b1a82fd1243e` / `turn_4e576f44be764051bb1670ec` 读完三项资料，两次真实千问 HTTP 200。首轮候选返回**未选择的方向**，纠正候选进入定位后仍**缺少原文锚点**；没有将这些非展示字段自动补齐。真实 MySQL 终态 `failed / terminal`、一次 publish/claim、14 条事件、`result=null`、无轮次；刷新 GET 200 原样读回，登出后 me 401。冻结 257 路由不变，M5 本轮三个合成账号/任务、检查点与 Redis、API/worker、浏览器和日志均清理；保留原隔离基线及检查点表结构。
 
 **下一步**：停止继续补字段或调提示词；现用 `qwen-plus` 的请求 200 不保证角色枚举和原文锚点。核对同一模型、同一调用预算内能否复用[千问指定函数返回参数](https://www.alibabacloud.com/help/en/model-studio/qwen-function-calling)作为现有一次纠正的结构化输出，参数只作为候选数据、不注册可执行写工具，并用本人原始证据再次验证。若仍不满足，记录真实不支持或拒绝，不替模型补角色、锚点或结论；M5 保持活动，不提前启 M6。
+
+#### M6 · 职途导航域（当前 Goal）
+
+代码基线 `e0646a12`；M5 的 Goal 已由用户清除，未验收，不回退或延续其模型修复。既有 Vue `2212a11` 的职途导航页面走本人工作台与已确认简历报告，职业报告页走已有报告及证据资料，路径页签使用公开且按版本绑定的路径来源。工作台不拥有简历抽取/确认、画像与自述的权威写入。AI 面试仅发现角色提示中的参考项，未发现独立 HTTP 实现；陪伴/实战由原探索、计划及学习资源接线承载，不重造任务系统，也不把属其他域的问卷改归本域。
+
+现有用户和权威资料流：
+
+```mermaid
+flowchart LR
+  Vue[现有职途导航与职业报告] --> HTTP[原 Flask / Principal]
+  HTTP --> Workbench[本人工作台查询]
+  HTTP --> Read[报告和路径的读入口]
+  Workbench --> Verified[已确认简历 / 同版本个人结果]
+  Verified --> Intent[原诊断任务与 worker]
+  Intent --> Report[真实模型或明确缺失状态 / 报告原文与内容哈希]
+  Read --> Report
+  Read --> Path[公开路径、版本及引用资料]
+```
+
+目标仍是同一工作流和持久契约：
+
+```mermaid
+flowchart LR
+  Hosts[原 Flask / 登记工具 / Celery] --> Adapters[原位置兼容适配]
+  Adapters --> M6[cpa_core.career_navigation]
+  M6 --> W[本人汇总与状态投影]
+  M6 --> R[简历诊断、结构报告及同源回读]
+  M6 --> P[公开路径事实与版本验证]
+  Adapters --> A[原确认、岗位发布、模型、事务与存储]
+  Registry[原 Prompt registry、tone 覆盖] --> Assets[迁入的专属文件]
+```
+
+```text
+domains/cpa-core/cpa_core/domains/career_navigation/   [新增]
+├── resume_diagnostic.py、resume_improvements.py      [迁入诊断、引用/建议、持久契约]
+├── workbench.py、verified_report.py                  [迁入本人汇总与已验证证据报告]
+├── pathway.py                                        [迁入公共路径资料契约，原图/索引投影复用]
+└── assets/prompts/{report.resume_diagnostic.user,report.role_directions.user,report.summary.user}/
+                                                       [仅迁注册资产；源文本与指纹必须一致]
+backend/
+├── app/services/                                    [原服务入口绑定报告和工作台依赖，L3 匹配不迁]
+├── config/prompt_loader.py                           [只定位迁入文件，注册表与 workspace 路径不变]
+└── app/api、job_runtime、Harness                      [复用，不改路由、权限、队列和原生实现]
+packages/python/cpa_platform/config_runtime/prompt_loader.py
+                                                       [仅提供 repo 路径解析接缝，保持默认行为]
+```
+
+- **实施顺序**：先锁定当前隔离运行与本人读路径，然后迁入报告/工作台，再迁入独立路径契约及本域资产。原 MySQL 表、任务认领与源 revision、模型版本/输出门禁、已发布岗位唯一真值均保留；不顺手升级数据或修改 L3 匹配、M5 探索及学习进度。
+- **验收**：用隔离账号从真页面建立或读取真实来源，核对报告按原入口生成或按原规则明确未完成、报告 ID/来源/本人、刷新重读、另一个账号不能获得原账号报告，以及对应路径来源状态。原报告失败若在基线同样发生，只记录，不改提示词或报告准入追求过测。核对 prompt 内容/指纹与冻结路由，避免把静态检查当端到端；没有真实入口的能力不报告为已迁或通过。
+- **已核对的迁移前行为**：在独立 loopback 前端和 `e0646a12` 后端，browser-use CLI 匿名进职途导航跳登录。合成账号真登录后实际请求 `GET /api/profile/student/workbench`，页面进入「简历导入」并提供「解析并核对简历」；同会话读取诊断报告返回 `409 / needs_input`，没有无来源报告。此证据只覆盖缺资料状态；提交迁移后还需独立验收报告来源与完整读链。
 
 每个域的标准目录模板（保持极简扁平，不套娃）：
 ```text

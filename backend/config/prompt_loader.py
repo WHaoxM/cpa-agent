@@ -9,8 +9,10 @@ registry.yaml 为唯一索引; base.md 不可被 workspace 覆盖。
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Optional
 
+from cpa_core.domains import career_navigation
 from cpa_platform.config_runtime.prompt_loader import (
     PromptRegistry as _PlatformPromptRegistry,
     PromptRegistryError,
@@ -19,6 +21,12 @@ from cpa_platform.config_runtime.prompt_loader import (
 from .loader import _backend_root, resolve_workspace_dir
 
 _PROMPT_CACHE: Optional["PromptRegistry"] = None
+_NAVIGATION_ROOT = Path(career_navigation.__file__).parent / "assets" / "prompts"
+_NAVIGATION_ASSETS = frozenset(
+    f"{prompt_id}/{layer}.md"
+    for prompt_id in ("report.resume_diagnostic.user", "report.role_directions.user", "report.summary.user")
+    for layer in ("base", "tone")
+)
 
 
 class PromptRegistry(_PlatformPromptRegistry):
@@ -29,6 +37,11 @@ class PromptRegistry(_PlatformPromptRegistry):
             _backend_root() / "config" / "prompts",
             lambda: resolve_workspace_dir(),
         )
+
+    def _repo_asset_path(self, relative: str) -> Path:
+        if relative in _NAVIGATION_ASSETS:
+            return _NAVIGATION_ROOT / relative
+        return super()._repo_asset_path(relative)
 
 
 def init_prompt_registry(*, force: bool = False) -> PromptRegistry:
