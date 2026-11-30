@@ -58,13 +58,17 @@ $env:PYTHONUTF8 = '1'
 
 ### Milestone 0：先冻结基线，再清理确认为无用的代码
 
-**当前成果**：`feat/agent-cloud-os` 源码 `643679f1`，以 `mkg` 3.10.19 / Flask 3.1.3 实际构建应用，已冻结 [257 条路由](../archive/route_snapshot_before_refactor.txt)。格式为 `methods<TAB>path<TAB>endpoint`，UTF-8、LF 归一化 SHA-256 为 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`。未启动监听服务；进程内阻断两次启动期联网尝试，未向现用库发送 DDL。真实浏览器基线 `not_run`：未确认版本匹配的隔离 HTTP 环境。前端源码候选 `cpa-xingtu@c4a420c` 未绑定运行版本，前端根目录无 `AGENTS.md`。
+**路由基线**：`feat/agent-cloud-os` 源码 `643679f1`，以 `mkg` 3.10.19 / Flask 3.1.3 实际构建应用，已冻结 [257 条路由](../archive/route_snapshot_before_refactor.txt)。格式为 `methods<TAB>path<TAB>endpoint`，UTF-8、LF 归一化 SHA-256 为 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`。采集时不启动监听，进程内阻断出站，未向现用库发送 DDL。
+
+**隔离运行证据**：独立前端归档 `cpa-xingtu@c4a420c`（该工作区没有 `AGENTS.md`）在 `127.0.0.1:5194` 以 HTTP 模式代理实际后端 `d8c2214a` 的 `:5109`；后端源码与 `643679f1` 一致。严格账号认证已就绪，迁移、应用与合成账号只使用 `cpa_agent_m0_qa_c97ebf7a73de`，迁移标记 `0023_career_relation_projection`，已核对三条触发器和唯一的合成学生；Redis `:16479` 是独立的任务进程。已验证 HTTP 代理与夹具可用，不把这些前置检查写成浏览器通过。
+
+**已知部署阻塞，不属于本次候选删除**：直接用分支当前文件初始化新库时，`0001_legacy_schema_baseline` 拒绝 `init_mysql.sql`，因为 `f2422ccb` 将其修改为与固定 SHA-256 不匹配，LF 归一化也不能修复。隔离基线在迁移专用副本放回 `dee07f8a` 中与冻结哈希完全一致的原始 SQL 后，按原 Alembic 链走到 `0023`；原工作树与共享数据库配置未改，没有跳过校验或 `stamp`。这不能当成当前分支干净检出可启动空库的证据。
 
 ```text
 backend/app/
 ├── __init__.py、api/、middleware/       [复用，不改路由或鉴权]
 ├── utils/、services/agent_runtime/     [10 个具名候选，未批准，不删]
-└── models/、schemas/                   [范围未核定，不删]
+└── models/、schemas/                   [整包候选，未批准，不删]
 docs/
 ├── architecture/backend-domain-refactor-plan.md [更新本计划]
 └── archive/route_snapshot_before_refactor.txt     [新增冻结基线]
@@ -90,8 +94,15 @@ flowchart LR
 
 1. **复测路由**：在 `backend/` 用 `mkg` 的一次性 `python -B` 进程，导入前清除继承的项目配置与服务凭据，设置 `PYTHON_DOTENV_DISABLED=1`、`CPA_DEMO_MODE=false`；用 `sys.addaudithook` 阻断 `socket.connect`、`socket.sendto` 和 `socket.getaddrinfo`，用 `logging.NullHandler` 避免写应用日志。实际调用 `from app import create_app`，对 `url_map.iter_rules()` 导出方法（排序后空格分隔）、路径、endpoint，按整行排序，与冻结 TSV 比较，不覆盖原件。禁止在默认配置下直接调用构造器，它会尝试建表。
 2. **浏览器基线**：只使用版本匹配的隔离库、合成学生、HTTP 前端和对应后端。匿名访问学生首页应进登录；真实登录后可见本人首页，`/api/auth/me` 和受保护的 `/api/home/dashboard` 对应测试学生，刷新后再读仍然一致。记录准确运行版本、可见断言、权威重读；环境不就绪不代用日常库。
-3. **候选清单，未批准前不删**：当前 Git 跟踪文件仅在文档发现这些模块名，未发现代码直接文本引用；不等于已排除动态调用和外部依赖。`backend/app/utils/` 的九个候选为 `agent_loop_v2.py`、`event_sourcing.py`、`file_utils.py`、`mcp_adapter.py`、`plugin_system.py`、`session_queue.py`、`skill_normalizer.py`、`skill_system.py`、`state_management.py`；第十个为 `backend/app/services/agent_runtime/agent_loop_integration.py`。原计划其余 17 个未给确切名单，`models/` 和 `schemas/` 也有包内 re-export 及底层依赖，不按目录计数纳入拟删范围。下一步核对符号、入口、打包和已有保留决议，再确认确切清单。
-4. **完成标准**：仅删除已批准且核查通过的文件；路由快照完全一致，删除前后真实隔离旅程均通过并本地提交。当前只有路由基线，不算完成 M0，不启动 M1。
+3. **拟删清单，已请求确认，尚未删**：在 702 份受 Git 跟踪的后端/独立域 Python 文件中核对导入与公有符号，并搜索完整包路径。包外命中为文档或不同模块的同名符号；模型、Schema 存在包内依赖，不拆开删除。启用强密钥的严格认证后，同一离线工厂仍注册原 257 条路由，未加载候选；这不替代业务 E2E。历史隔离记录不授权删除，不删数据库表或数据。
+
+   | 路径前缀 | 确切候选 |
+   | --- | --- |
+   | `backend/app/utils/` | `agent_loop_v2.py`、`event_sourcing.py`、`file_utils.py`、`mcp_adapter.py`、`plugin_system.py`、`session_queue.py`、`skill_normalizer.py`、`skill_system.py`、`state_management.py` |
+   | `backend/app/services/agent_runtime/` | `agent_loop_integration.py` |
+   | `backend/app/models/` | `__init__.py`、`account.py`、`admin_data.py`、`base.py`、`conversation.py`、`job.py`、`match.py`、`report.py`、`student.py`、`task.py` |
+   | `backend/app/schemas/` | `__init__.py`、`agent.py`、`common.py`、`job.py`、`match.py`、`report.py`、`student.py` |
+4. **完成标准**：仅删除已批准且核查通过的文件；路由快照完全一致，删除前后真实隔离旅程均通过并本地提交。删除前浏览器基线正在由独立线程验证；删除尚未获确认，不算完成 M0，不启动 M1。
 
 ---
 
