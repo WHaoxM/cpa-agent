@@ -60,7 +60,7 @@ $env:PYTHONUTF8 = '1'
 
 **路由基线**：`feat/agent-cloud-os` 源码 `643679f1`，以 `mkg` 3.10.19 / Flask 3.1.3 实际构建应用，已冻结 [257 条路由](../archive/route_snapshot_before_refactor.txt)。格式为 `methods<TAB>path<TAB>endpoint`，UTF-8、LF 归一化 SHA-256 为 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`。采集时不启动监听，进程内阻断出站，未向现用库发送 DDL。
 
-**隔离运行证据**：独立前端归档 `cpa-xingtu@c4a420c`（该工作区没有 `AGENTS.md`）在 `127.0.0.1:5194` 以 HTTP 模式代理实际后端 `d8c2214a` 的 `:5109`；后端源码与 `643679f1` 一致。严格账号认证已就绪，迁移、应用与合成账号只使用 `cpa_agent_m0_qa_c97ebf7a73de`，迁移标记 `0023_career_relation_projection`，已核对三条触发器和唯一的合成学生；Redis `:16479` 是独立的任务进程。已验证 HTTP 代理与夹具可用，不把这些前置检查写成浏览器通过。
+**删除前浏览器基线 `passed`（独立 Testing Agent）**：`cpa-xingtu@c4a420c` 独立归档在 `127.0.0.1:5194` 以 HTTP 模式代理后端 `d8c2214a:5109`（与 `643679f1` 后端源码一致）。隔离库 `cpa_agent_m0_qa_c97ebf7a73de` 为 `0023_career_relation_projection`，三条触发器、唯一合成学生；Redis `:16479` 为任务专用进程。先用 browser-use CLI `0.1.13` 确认匿名跳转，再串行用独立 Playwright MCP 上下文验证：匿名到 `/login` 且 `me`、`dashboard` 均 401；真实 CSRF 与登录均 200，回到 `/app/dashboard`，可见「M0 合成学生」「学习进展」；刷新实际重发请求，`/api/auth/me` 本人身份与准入角色正确，`/api/home/dashboard` 完整合成状态与刷新前一致。未触发业务资料写入。首次隔离 Vite 误设 `/api` 前缀，产生 `/api/api/...` 404；按前端原配置只去掉额外前缀，原源码不改。CLI 专用配置及 MCP 测试标签已回收；暂保留隔离服务和夹具用于批准后的同旅程复验。
 
 **已知部署阻塞，不属于本次候选删除**：直接用分支当前文件初始化新库时，`0001_legacy_schema_baseline` 拒绝 `init_mysql.sql`，因为 `f2422ccb` 将其修改为与固定 SHA-256 不匹配，LF 归一化也不能修复。隔离基线在迁移专用副本放回 `dee07f8a` 中与冻结哈希完全一致的原始 SQL 后，按原 Alembic 链走到 `0023`；原工作树与共享数据库配置未改，没有跳过校验或 `stamp`。这不能当成当前分支干净检出可启动空库的证据。
 
@@ -102,7 +102,7 @@ flowchart LR
    | `backend/app/services/agent_runtime/` | `agent_loop_integration.py` |
    | `backend/app/models/` | `__init__.py`、`account.py`、`admin_data.py`、`base.py`、`conversation.py`、`job.py`、`match.py`、`report.py`、`student.py`、`task.py` |
    | `backend/app/schemas/` | `__init__.py`、`agent.py`、`common.py`、`job.py`、`match.py`、`report.py`、`student.py` |
-4. **完成标准**：仅删除已批准且核查通过的文件；路由快照完全一致，删除前后真实隔离旅程均通过并本地提交。删除前浏览器基线正在由独立线程验证；删除尚未获确认，不算完成 M0，不启动 M1。
+4. **完成标准**：仅删除已批准且核查通过的文件；路由快照完全一致，删除前后真实隔离旅程均通过并本地提交。删除前基线已通过。等待确认上表范围，尚未删除或复验，不启动 M1。
 
 ---
 
