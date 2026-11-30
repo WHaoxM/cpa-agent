@@ -30,6 +30,17 @@ def _require_token(token: str) -> None:
         raise ValueError("候选服务凭证格式无效")
 
 
+def loopback_port(origin: str) -> int:
+    """Use the same origin constraint on both ends of the private connection."""
+    url = urlsplit(origin)
+    port = url.port
+    if (url.scheme != "http" or url.hostname != "127.0.0.1"
+            or not port or url.netloc != f"127.0.0.1:{port}"
+            or url.path not in ("", "/") or url.query or url.fragment):
+        raise ValueError("候选服务必须是显式本机 IPv4 回环地址")
+    return port
+
+
 def create_private_cloud_edge(runtime, *, token: str):
     """Expose only the native pilot paths to the trusted Flask process."""
     from edge.http_api import create_http_app
@@ -78,11 +89,7 @@ class LearningCloudClient:
 
     def __init__(self, origin: str, token: str, scope: RequestScope):
         _require_token(token)
-        url = urlsplit(origin)
-        if (url.scheme != "http" or url.hostname != "127.0.0.1"
-                or not url.port or url.netloc != f"127.0.0.1:{url.port}"
-                or url.path not in ("", "/") or url.query or url.fragment):
-            raise ValueError("候选服务必须是显式本机 IPv4 回环地址")
+        loopback_port(origin)
         if (scope.principal.source != "account" or scope.principal_id != scope.student_id
                 or not _OWNER.fullmatch(scope.student_id)):
             raise PermissionError("候选服务需要已核验的学生账号")

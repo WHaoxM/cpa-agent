@@ -550,6 +550,7 @@ domains/cpa-core/cpa_core/career_resources/
 ├── resources.py [业务资料目录和只读分派；不依赖宿主与运行时]
 └── learning_records.py [本人学习进度、章节来源、版本和分页]
 backend/agent_cloud_integration/
+├── __main__.py [独立 Python 3.11 启动、私有绑定、MySQL 只读事务]
 ├── flask_ask.py [原认证下选择显式 Ask 引用、投影工具卡与结果]
 ├── transport.py [受信回环调用端及原生 Ask/事件回读的私有入口]
 └── learning_sidecar.py [Python 3.11 组合原生 Profile、ToolRegistry 和 ToolContext.actor]
@@ -574,12 +575,15 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 
 **切片 B：可信 Flask 接线和真实 UI**。仅在本机隔离部署按服务端选定已认证学生启用：在导入 Flask 配置前设置 `CPA_AGENT_CLOUD_LEARNING_STUDENT`、`CPA_AGENT_CLOUD_LEARNING_ORIGIN`（`http://127.0.0.1:<port>`）、`CPA_AGENT_CLOUD_LEARNING_TOKEN`（32 字节随机值编码，不复用模型凭证）、`CPA_SESSION_TURN_LOCK_MODE=redis_required`。Python 3.11 从宿主集成包装配 `learning_sidecar.create_learning_progress_runtime` 与 `transport.create_private_cloud_edge`，注入原业务读取，不导入 Flask；服务仅绑定 `127.0.0.1`，不信反向代理转发头。原 Ask 明确引用一个本人学习进度，才在原 Flask owner/会话租约/资料核验后呼叫候选；其他账号、Ask 未引用该资料、任务模式或附件仍走原入口，未设置名单时关闭候选。B 先验收 JSON，C 再覆盖相同范围的 SSE。运行时从服务端身份派生 actor，模型与浏览器均不能指定 owner；不得拿公共反向代理直接接候选 edge。跨进程失败不双发、不偷偷退到旧引擎。旧会话严格保存候选 thread 绑定，不公开、不入提示词。工具卡取真实完成事件及安全的来源/覆盖；遗漏数据页或版本不一致为 partial，而非把流畅回复算作核验完成。
 
+**候选进程启动（本机隔离）**：在独立 Python 3.11 环境提供现有 `domains/agent-cloud`、SQLAlchemy 2.x 和 PyMySQL 1.x，从 `backend/` 运行 `python -B -m agent_cloud_integration`。除与 Flask 共用回环 origin 和内部 token 外，候选进程需显式设置 `CPA_AGENT_CLOUD_LEARNING_DATA_DIR`（专属绝对路径）、`CPA_AGENT_CLOUD_LEARNING_DB_URL`（`mysql+pymysql`，不复用 Flask 整套环境）以及 `AGENT_LLM_API_KEY`、`AGENT_LLM_BASE_URL`、`AGENT_LLM_MODEL`。候选数据库账号只授予 `learning_progress`、`course`、`chapter` 的 SELECT；适配器额外以 MySQL 只读事务调用既有读取器。启动命令不读取项目 `.env` 或回退到日常库，不加载外部 MCP。单独关闭候选进程前先撤销 Flask 试点名单/重载 Flask；不迁移存储，不改默认 Agent。
+
 - **可重放 UI**：原 Vue `2212a11` + 本机隔离 Flask + Python 3.11 Agent Cloud。登录专属合成学生，从 `/app/student/learning?course_id=<测试课程>` 的原 UI 标记「松柏-42」一次，进度接口 200，MySQL 对应章 `4` 唯一记录进度 100。用现有深链接 `/app/student/ai-assistant?interaction_mode=ask&resource_uri=career%3A%2F%2Fme%2Flearning-progress` 打开原页面并引用后提交。真实 Qwen 返回该章，原 UI 看到回复及 `career_learning_progress` 工具卡；刷新原会话历史仍为同一回合。重启 Flask 后按同一 session 重开页面、重新引用再问一次，得到同一个候选线程里的新回合，刷新仍能读回两个回合。
 - **权威与权限**：MySQL 的 `session_ac41c2031031` 对应两个助手回复 `trn_d85884fd2f6e4dea`、`trn_be3e5c1a1cb848f9`；SQLite 同一 `thr_4366a408740b4e4b` 持有两个 completed 回合。第一次通过受信的原生事件读取重放 30 条原生记录，两个工具完成，明细覆盖 1/1 且来源版本匹配，未将原会话 JSON 工具卡伪装成 SSE。另一真实浏览器账号既看不到会话，直读原会话/进度亦为 403，自身进度空；私有原生端无服务凭证 401、可信上游代表另一个主体读取同一 thread/events 为 404。257 条冻结路由逐条一致。
 - **切片 C：旧 SSE 接线与跨传输幂等**。受信候选在 Flask 请求上下文内按原规则选定，延迟 SSE 生成器只拿服务端绑定的客户端，绝不从浏览器取得 owner。原 `POST /api/agent/chat/stream` 保留 `: connected`、原事件名/编号、结算后回放与 `[DONE]`；没有假冒实时 token。只对与 JSON 相同的已选学生、明确引用本人学习进度的 Ask 启用，其他 SSE 请求仍旧运行。候选使用老 Flask 已准入且由 owner/session 定域的 key 摘要；不透传客户端原始键，不绕开 MySQL 准入、租约、不双发。连接后的候选错误以原 SSE 错误帧返回，无自动切换旧模型。
 - **SSE 实证**：独立 Playwright MCP 真登录，从原学习 UI 标记新的合成章节「云杉-53」。从同一个已认证浏览器调用既有 SSE API（原 Vue `2212a11` 发送按钮仍只用 JSON，未改前端）。新 Qwen 回合 `trn_a868b5f6fb544797` 返回章节和工具完成，SSE 顺序是 `turn_start → tool_done → 2×reply_delta → turn_done`。同键跨 JSON 以及 SSE 重读都返回 `Idempotency-Replayed: true`、同回合、结构一致的事件 1–5；只有 JSON 字段序列化顺序可以不同。同键修改输入返回 409 `IDEMPOTENCY_KEY_CONFLICT`。刷新原 AI 助手会话仍显示该结果；另一真实账号读取/提交该 owner 会话均 403，无内容。MySQL `session_58aa592f7bc0` 只有一对消息和一笔 completed ledger，SQLite `thr_0c0b13ab825b4ebf` 只有一轮且绑定同一 key 摘要，私有端重放 30 条原生事件含一次工具完成。257 条冻结路由及摘要不变。
 
 - **接线归位后复验**：原 Vue 从本人学习页标记新合成章节 7「银杏-86」，以原 AI 助手发送按钮提交一次显式引用 Ask。真实 Qwen 返回该章、候选引擎和工具完成，刷新后页面保留答复；本人历史 200，另一合成学生历史 403 且无正文。MySQL `session_63849783c85c` 共有两条消息和唯一本人学习记录；Redis 会话绑定候选 `thr_42cff856eb5f49ef`；SQLite 回合 `trn_fe51a17dfd9147b3` 已完成，重开数据库核对 29 条连续原生事件（含工具开始/完成和回合完成）。Flask 257 条冻结路由逐条相同。本轮复验 JSON UI；SSE 同键重放的证据是上面的历史验证。
+- **独立启动命令复验**：使用上述模块命令启动候选（`127.0.0.1:5116`），而非临时数据库适配脚本。原 Vue 标记章节 8「白桦-97」，真实 Qwen Ask 返回本人章节和工具完成，刷新同会话读回；MySQL 有本人进度及两条消息，Redis 绑定 `thr_7310f7e287464ea9`，SQLite 回合 `trn_135057f12ecd41c0` 保存 35 条原生事件。实际进程启动验证非回环、无内部凭证、继承外部 MCP 三种配置均退出且不监听。隔离 QA 使用既有测试数据库账号，由适配器以只读事务读取，未验证新建生产最小权限账号。257 路由不变；本轮隔离数据已从 MySQL、Redis、SQLite 回收，未部署。
 
 **切片 C：持久任务评估**。`6cd7365b` 的试接线没有实证到达工具，而且位置跨进业务工具。当前撤回该试接线和对应的私有 HTTP 路径，`career_data_read` 恢复原读取；MySQL/Celery 继续负责派发、认领、状态、事件、预算和恢复。若继续评估原生能力，接线留在宿主，不让业务工具识别候选运行时。
 
