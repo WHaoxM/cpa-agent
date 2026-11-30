@@ -588,14 +588,20 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 **切片 C：持久任务评估**。`6cd7365b` 的试接线没有实证到达工具，而且位置跨进业务工具。当前撤回该试接线和对应的私有 HTTP 路径，`career_data_read` 恢复原读取；MySQL/Celery 继续负责派发、认领、状态、事件、预算和恢复。若继续评估原生能力，接线留在宿主，不让业务工具识别候选运行时。
 
 - **已观察的持久任务轨迹**：隔离原 Vue `2212a11` + Flask `:5115` + Agent Cloud `:5116` + 真实 MySQL/Redis、Celery `cpa.agent.m8.task.qa`（无 Beat）和 Qwen `qwen-plus`。合成学生在原学习页标记章节 6「雪松-64」进度 100；从同一已认证浏览器用既有 `/api/agent/session/create`、`POST /api/agent/runs` 提交一次 `interaction_mode=agent`（不是 Vue 任务发送按钮）。返回 201、`queued`，真实 worker 认领 `run_ed9ce619dc2a4633ab3c5ef3c6cf72c7` 并完成一次规划模型调用，共 1,654 实际 token；执行步骤预检估算输入 16,243、预留输出 2,048，超过单步上限 16,000，先于工具返回 `turn_token_cap_exceeded`，最终 `partial` / `task_budget_exhausted`。实际工具调用 0 次，候选私有入口未收到调用；没有调高预算，也没有以旁路结果替代。
-- **重读与下一步**：原账号读同一 run 和 `events?after_seq=0&limit=30` 均 200，连续 8 条持久事件从 `run.submitted` 到 `run.partial`，派发为 `terminal`；另一合成账号对同两条原接口均 404，无资料。257 条 Flask 路由冻结表逐条一致。尚无任务页成功结果、原生工具回注、恢复/跟进或审批的通过证据。下一步从宿主对照现有任务入口和原预算，确认可运行且同等的任务路径，再决定是否有必要做接线。未经确认，不改业务模式、提示词上下文或预算，也不迁出未验证的消费者。
+- **此学习资料 run 的重读**：原账号读同一 run 和 `events?after_seq=0&limit=30` 均 200，连续 8 条持久事件从 `run.submitted` 到 `run.partial`，派发为 `terminal`；另一合成账号对同两条原接口均 404，无资料。257 条 Flask 路由冻结表逐条一致。这一路径未回注原生工具结果；下方的任务控制评估使用另一条原产品路径，不凑用量、不替代此处未通过的验收。未经确认，不改业务模式、提示词上下文或预算。
+
+**切片 C：原任务控制与保存实证（对照版本 `e1cb2cf3`）**。这不是上一个学习资料任务的重试：从原 Vue `2212a11` 开启已有 `VITE_TASK_COMPANION=true`，登录新合成学生，在 AI 助手「自动处理」发送明确不读取资料/附件/历史、不联网的通用自习任务。隔离 Flask/MySQL/Redis 和真实 Celery 队列 `cpa.agent.m8.control.qa`，没有启用 Agent Cloud 候选。
+
+- **同一任务暂停和恢复**：原发送按钮提交 `student-task`，返回 201 / `queued`；从任务面板点「暂停任务」，MySQL 状态 `paused`。刷新同一会话并展开同一卡片可恢复控制。worker 此时收到已发布的消息并拒绝执行（`duplicate_or_not_eligible`）。向恢复接口提供不是当前第 1 版的修订号返回 409；面板以第 1 版点击「恢复任务」，回到同一 run 的 `queued`。即时派发这次停在 `pending`，未启 Beat；待到期后只对该 run 调用既有派发器，worker 第二次取得消息时才认领执行。真实 Qwen `qwen-plus` 返回「靛蓝休息」，该次模型调用记录 2,095 token；刷新仍显示结果。尚未验收运行中安全点、worker 崩溃接管或 Beat 自动恢复。
+- **保存审批的权威结果**：模型完成时 MySQL 确认回执和成果均为 0。实时事件卡先显示已完成但没给出保存按钮；点击现有「重新读取」取回带摘要的计划快照后才显示「确认保存计划第 1 版」。用户点击后，`POST /save` 以 `contract_revision=1`、`plan_version=1` 返回已核验回执，刷新后选「读取此版本」显示核验正文。MySQL 仅一条同 owner 的确认、一份 `agent_run_plan` 成果，计划/回执摘要一致（`3858e315651a77e8c9446e9ee678b9bc8fa19bfb1f2a17e507a17ec80f45b284`）；`run_663cd5ae656c4b379583b5b7b52186b0` 持久事件序号 1–13，含 `run.paused`、`run.resumed`、`run.completed`、`run.artifact_save_confirmed` 和 `run.artifact_saved`。第二账号访问 run、事件和计划版本均 404，无正文。原 257 条路由逐条一致；隔离 run、检查点、成果、账号、Redis 会话/任务结果和队列已回收。
+- **原生接口不是同一授权**：Agent Cloud 的 `/v1/turns/{turn_id}/approval` 恢复的是 actor 下的工具调用审批，SQLite 记录 approval、thread、turn、call、工具参数与恢复状态；`/input` 处理该会话的用户补充，`/v1/schedules/{job_id}/resume` 恢复定时触发。它们都不等同于现网的 MySQL run 认领、任务契约修订或对确切计划摘要的 `artifact.save`。当前宿主回环入口也未开放这些原生路径。任何候选接线只能让 Agent Cloud 执行经宿主授权且可对账的步骤，恢复和写入授权仍由宿主原契约决定；没有该契约的同等替换，不能用原生审批模拟“计划已保存”或安全退役旧执行器。
 
 **退役前未覆盖的实际消费者**：
 
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
 | 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；已切的只是上述显式引用，默认 Ask、历史预算和回退仍依赖旧运行时。 |
-| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。Agent Cloud 的 thread/turn/events 不等同于持久任务恢复与状态交接；未接候选、不换队列、不导入 SQLite。 |
+| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证启动前暂停、恢复和显式保存原计划；旧任务的运行中安全点、故障接管、followup 与候选执行尚未同等替换。不换队列、不导入 SQLite。 |
 | 媒体、语音、报告/规划/职业探索 | `api/agent_media.py` 和 `job_runtime.py` 仍登记旧媒体处理；`career_exploration_analysis.py`、`career_exploration.py`、`student_workbench.py` 等仍接原资料/任务和计划。没有逐项同等替换，不能删除原模块。 |
 
 **收尾和限度**：文中的页面及接口观察来自独立 Playwright MCP；独立 browser-use CLI 诊断仍无 daemon 和浏览器连接，不视作双工具验收通过。隔离进程、合成账号、MySQL 会话/任务/事件/检查点及 Redis 会话/任务结果已回收；最后一轮复用的 SQLite 已清掉该轮确切 thread、turn、事件、审计和全文索引。受文件清理限制，M8 专属 SQLite 子目录 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍在 `output/agent-cloud-m0-qa/m8-runtime`，Python 3.11 环境暂用于后续阶段。默认旧运行时未切换，不部署、不推送。
