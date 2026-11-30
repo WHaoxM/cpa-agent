@@ -227,7 +227,7 @@ backend/
 |---|---|---|---|
 | **M2** | **`identity`** | 登录鉴权、用户表/Profile API 与 Service | 257 条路由一致，独立真实登录、本人读写重读、CSRF 拒绝和登出见上文 |
 | **M3** | **`document_intelligence`** | 文档解析、简历结构及证据、文档专属词典与冻结 schema | 真实上传、Celery、同一 owner 候选及刷新重读，不把解析完成冒充准确 |
-| **M4** | **`knowledge_graph`** | Neo4j 图谱构建、技能-岗位-课程关联、混合检索（`hybrid_retrieve`） | Docker Neo4j/MySQL 启动后 `test_hybrid_retrieve_explain.py` 绿灯 |
+| **M4** | **`knowledge_graph`** | Neo4j 公共/个人分区、岗位技能课程投影、混合检索 | 真实隔离图和数据库、页面与刷新重读；混合各来源分别记录 |
 | **M5** | **`career_intelligence`** | 地域市场舆情分析、行业职业岗位分析、岗位探索 API/Service 与对应 Prompt 资产 | 对应探索类接口 + 单元测试绿灯 |
 | **M6** | **`career_navigation`** | 职途导航核心（结构化职业报告、成长路径规划、AI 面试指导、陪伴/实战项目）+ 对应 Prompt/问卷资产 | 报告生成/读取/权限隔离测试绿灯 |
 | **M7** | **`learning_growth`** | 能力自评、技能提升学习资源、成果/心仪岗位存档 | 成长与成果类接口 + 单元测试绿灯 |
@@ -282,6 +282,51 @@ backend/
 
 - **边界与复用**：沿用 `resume_agent_team` 的实际 Document → Structure → Entity → Evidence，不构建新的 Agent/Harness 通用设施。锁定 DeepSeek Harness `ce7073d512` 的原生文件工具处理的是 workspace 读取，本域负责星途候选简历加工和确认前证据；不接管该原生工具。遵照既有适配与版本锁，复用 [MinerU 输出契约](https://github.com/opendatalab/MinerU/blob/master/docs/en/reference/output_files.md)、[PyMuPDF 文本接口](https://pymupdf.readthedocs.io/en/latest/recipes-text.html) 和现有 Mammoth/python-docx，不升级、不替换解析逻辑。领域只纳入专属词典 `skill_extractor_lexicon`、`llm_skill_aux`、`entity_patterns` 和三份抽取 schema；图谱种子、岗位词典、跨域隐私词典及角色资产保持原位。
 - **实施边界**：解析和专属资产先迁到无宿主反向依赖的包，再迁入结构化、实体提及和证据；实体链接服务及配置仍由宿主注入。只用真实隔离 QA 和合成资料，不擅自确认或生成后续画像。
+
+#### M4 · 知识图谱域（当前 Goal）
+
+基线 `7926982f`。真实浏览器入口为课程体系图谱 `/app/student/course-system?role=…`，HTTP 模式只读 `/api/learning/course-system-graph`，不能用静态演示图。辅助检查使用同一真实登录会话的公共技能端点及 `/api/match/hybrid-candidates`；后者仍返回检索分，不改匹配分。旧 Flask 路由与账号/owner 解析不迁，角色课程实体继续由原 MySQL 源提供，岗位发布与对向量源的重新验证仍由原宿主注入。
+
+```mermaid
+flowchart LR
+  Fixture[隔离 MySQL 角色/技能/课程] --> Projection[原岗位能力图构建]
+  Projection --> Graph[隔离 Neo4j 角色与课程关系]
+  User[真实课程体系图谱与刷新] --> Read[原学习 HTTP 入口]
+  Read --> Graph
+  User --> Hybrid[真实混合候选请求]
+  Hybrid --> Catalog[MySQL 已验证候选/角色]
+  Hybrid --> Graph
+  Hybrid --> Coverage[分别报告关键词/图/向量的覆盖]
+```
+
+```mermaid
+flowchart LR
+  HTTP[原 Flask 及工具授权] --> Adapter[旧 services 兼容适配器]
+  Adapter --> Domain[cpa_core.domains.knowledge_graph]
+  Domain --> Public[固定 Cypher: 公共技能 provenance]
+  Domain --> Personal[本人投影: owner/确认来源/revision]
+  Domain --> Roles[课程、能力和角色投影]
+  Domain --> Hybrid[来源核验、图 hop 和 RRF]
+  Adapter --> Ports[宿主提供 Neo4j/MySQL、已发布目录、向量和嵌入]
+  Public --> Neo[真 Neo4j]
+  Personal --> Neo
+  Roles --> Neo
+```
+
+```text
+domains/cpa-core/cpa_core/domains/knowledge_graph/
+├── ability_graph.py、public_skill_graph.py        [迁入原角色课程投影及公共模板]
+├── personal_graph.py、graph_storage.py            [迁入本人投影及旧图存储实现]
+├── hybrid_retrieve.py                             [迁入检索与来源核验；宿主注入数据]
+└── assets/ability_course_graph.json               [迁入专用种子，内容不变]
+backend/
+├── app/services/{ability_graph_service,public_skill_graph,personal_graph,hybrid_retrieve}.py [旧入口与依赖组装]
+├── app/pipeline/entity_extractor/graph_storage.py  [旧入口兼容]
+└── app/api、脚本入口、容器打包                     [复用；不改授权、图数据库 schema 或业务 SQL]
+```
+
+- **复用**：延续 [ADR-0004](../adr/0004-graph-as-main-agent-capability.md)、公共分区及个人图的当前原生驱动 Cypher 参数、事务与来源边界，不开放任意查询或变更信任等级。对照 [Neo4j 5 参数文档](https://neo4j.com/docs/cypher-manual/5/syntax/parameters/) 与 [驱动事务](https://neo4j.com/docs/python-manual/current/transactions/)；Harness `ce7073d512`（MIT）文件/工具接线不变，本阶段只迁星途图谱业务实现。
+- **验收**：不接入日常 Neo4j；在 D 盘 QA 目录下使用与默认部署同版的专用 Neo4j 5.18.0，仅 loopback 独立 Bolt 端口，隔离 MySQL/Redis 合成账号及图数据。真实页面须显示同一岗位、技能、课程和刷新后的结果；公共技能查询核对来源标记并排除私有/旧标签，混合候选检查真实 MySQL/Neo4j 结果和向量通道的诚实状态。无真实向量召回证据不记向量通过。冻结 257 条路由不变，关闭并回收阶段专用资产后再进入 M5。
 
 每个域的标准目录模板（保持极简扁平，不套娃）：
 ```text
