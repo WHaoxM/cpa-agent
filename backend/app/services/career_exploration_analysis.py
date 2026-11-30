@@ -11,14 +11,16 @@ from functools import partial
 from pathlib import Path
 from datetime import datetime
 import json
+import logging
 import re
+import traceback
 import uuid
 from sqlalchemy import text
 
 from cpa_core.domains.career_intelligence import analysis_policy, exploration, positioning
 from cpa_core.domains.career_intelligence.analysis_policy import (
     INSTRUCTION, analysis_instruction, analysis_validation_feedback, answered_repair_format,
-    discussion_history_turn,
+    discussion_history_turn, exploration_repair_format,
 )
 from cpa_core.domains.career_intelligence.prompts import prompt_asset_hashes
 
@@ -35,6 +37,20 @@ validate_analysis = partial(analysis_policy.validate_analysis, redact=redact_tex
 
 PIPELINE = 'career_exploration_companion_v1'
 _READ_SCOPE = ContextVar('exploration_read_scope', default=None)
+logger = logging.getLogger(__name__)
+
+
+def _log_analysis_rejection(run_id, stage, error):
+    """Keep operation and code coordinates, never provider arguments or student text."""
+    frames = traceback.extract_tb(error.__traceback__)
+    domain_frames = [
+        f'{frame.name}:{frame.lineno}' for frame in frames
+        if Path(frame.filename).name in {
+            'career_exploration_analysis.py', 'analysis_policy.py', 'positioning.py', 'exploration.py'
+        }
+    ]
+    logger.info('career_exploration_rejection run_id=%s stage=%s type=%s locations=%s',
+                run_id, stage, type(error).__name__, domain_frames[-5:])
 
 def release_contract():
     root = Path(__file__).parent
@@ -337,6 +353,7 @@ def run_analysis_step(*, mysql, run_id, sid, repository, claim_token, invoke, pa
     try:
         result = validate_analysis(json.loads(fenced.group(1) if fenced else raw), context['roles'], allow_proposal=not plan, positioning_evidence=bank, require_grounding=True)
     except (ValueError, TypeError) as invalid:
+        _log_analysis_rejection(run_id, 'first_candidate', invalid)
         # Existing tool schemas are not OpenAI strict function schemas, so the
         # tool loop cannot enable SDK JSON auto-parse. Reuse the established
         # no-tool structured client for ONE grounded projection, never a new
@@ -346,19 +363,28 @@ def run_analysis_step(*, mysql, run_id, sid, repository, claim_token, invoke, pa
             {'student_message': row['message'],
              'positioning_evidence': model_context.get('positioning_evidence',bank), 'roles':context['roles'],
              'coverage':'与首轮相同的已读本人及方向原文依据；不重复画像解释、历史助手答复和资料包装；未截断原文。'})
-        stage_format=answered_repair_format(bank) if not plan and not row['round_id'] else None
-        projected = model_json(analysis_instruction(bank,native_schema=bool(stage_format)) +
-            '\n上次候选没有通过校验。不要复制或修补候选句子，只从给定原文重新组织简短结果，不补推断的个人行动。'
-            '先遵守学生本轮请求：只看起点或明确暂不生成计划时，proposal与review必须null。'
-            '只有学生明确要做尝试并提供时间时才给可修改方案；否则proposal必须null。'
-            'weekly_hours必须是带单位的字符串，不是数字。所有字段齐全，不输出额外字段。',
-            {**repair_evidence,
-             'validation_feedback': analysis_validation_feedback(invalid),
-             'comparison_contract': '每个已选方向只一条，role不得重复，总数不超过两个；多项联系放positioning.connections。'},
-             max_tokens=2400,**({'response_format':stage_format} if stage_format else {}))
+        stage_format = None
+        if not plan and not row['round_id']:
+            stage_format = answered_repair_format(bank) or exploration_repair_format(
+                repair_evidence['positioning_evidence'], context['roles'])
+        try:
+            projected = model_json(
+                analysis_instruction(bank, native_schema=bool(stage_format)) +
+                '\n上次候选没有通过校验。不要复制或修补候选句子，只从给定原文重新组织简短结果，不补推断的个人行动。'
+                '先遵守学生本轮请求：只看起点或明确暂不生成计划时，proposal与review必须null。'
+                '只有学生明确要做尝试并提供时间时才给可修改方案；否则proposal必须null。'
+                'weekly_hours必须是带单位的字符串，不是数字。所有字段齐全，不输出额外字段。',
+                {**repair_evidence,
+                 'validation_feedback': analysis_validation_feedback(invalid),
+                 'comparison_contract': '每个已选方向只一条，role不得重复，总数不超过两个；多项联系放positioning.connections。'},
+                max_tokens=2400, response_format=stage_format)
+        except Exception as projection_error:
+            _log_analysis_rejection(run_id, 'corrective_call', projection_error)
+            raise
         try:
             result = validate_analysis(projected, context['roles'], allow_proposal=not plan, positioning_evidence=bank, require_grounding=True)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as invalid_correction:
+            _log_analysis_rejection(run_id, 'corrective_validation', invalid_correction)
             result = unresolved_team_scope(context['roles'], bank) if not plan else None
             if result is None:
                 raise

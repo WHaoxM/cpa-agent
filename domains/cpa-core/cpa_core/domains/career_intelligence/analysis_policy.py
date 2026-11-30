@@ -78,6 +78,58 @@ def answered_repair_format(bank):
     return {'type':'json_schema','json_schema':{'name':'answered_personal_positioning','strict':True,'schema':schema}}
 
 
+def exploration_repair_format(bank, roles):
+    """Give the existing single correction the domain's actual response shape."""
+    def record(properties):
+        return {'type': 'object', 'additionalProperties': False,
+                'required': list(properties), 'properties': properties}
+
+    def prose(maximum, minimum=1):
+        return {'type': 'string', 'minLength': minimum, 'maxLength': maximum}
+
+    def nullable(field):
+        return {'anyOf': [field, {'type': 'null'}]}
+
+    role = {'type': 'string', 'enum': list(roles)}
+    positioning = positioning_output_schema(bank)
+    definitions = positioning.pop('$defs')
+    positioning['properties']['role'] = role
+    # The server resolves the anchor back to its original fragment and applies
+    # claim checks. Supply only IDs that truly occur in the model's evidence.
+    anchors = [
+        (entry['kind'], record({'evidence_id': {'type': 'string', 'const': entry['id']},
+                               'fragment_id': {'type': 'string', 'enum': [f['id'] for f in entry['fragments']]}}))
+        for entry in bank if entry.get('fragments')
+    ]
+    if anchors:
+        definitions['_Anchor'] = {'anyOf': [anchor for _, anchor in anchors]}
+        personal = [anchor for kind, anchor in anchors if kind != 'direction_catalogue']
+        if personal:
+            positioning['properties']['anchors']['items'] = {'anyOf': personal}
+    proposal = record({
+        'selected_role': role, 'question': prose(500), 'weekly_hours': prose(120),
+        'steps': {'type': 'array', 'minItems': 3, 'maxItems': 5,
+                  'items': record({'title': prose(160), 'detail': prose(600)})},
+    })
+    comparison = record({'role': role, 'connection': prose(1200), 'unknown': prose(800)})
+    schema = record({
+        'reply': prose(2400, 0),
+        'question': nullable(prose(500)),
+        'comparisons': {'type': 'array', 'maxItems': len(roles), 'items': comparison},
+        'proposal': nullable(proposal),
+        'review': {'type': 'null'},  # A new exploration has no recorded trial.
+        'positioning': nullable(positioning),
+    })
+    schema['$defs'] = definitions
+    schema['anyOf'] = [
+        {'properties': {'positioning': {'type': 'object'}, 'question': {'type': 'null'}}},
+        {'properties': {'proposal': {'type': 'object'}, 'question': {'type': 'null'}}},
+    ]
+    return {'type': 'json_schema', 'json_schema': {
+        'name': 'career_exploration_analysis', 'strict': True, 'schema': schema,
+    }}
+
+
 def analysis_validation_feedback(error):
     """Field-level feedback from the actual validator, never a looser schema.
 

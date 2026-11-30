@@ -266,6 +266,13 @@ class _AnchoredPositioning(_Strict):
     next_action: _AnchoredNext
 
 
+_ABSTRACT_INTERPRETATION = re.compile(
+    r'闭环|分水岭|链条下游|技能意识|技术闭环|价值传递|能力跃迁|数据治理|基础价值|高度重合|'
+    r'数据查看者|端到端|统计口径设计|异常归因|脏数据|指标体系搭建|衔接点|小场景验证|'
+    r'实践颗粒度|分析价值|价值落地|业务指标|控制统计口径'
+)
+
+
 def positioning_output_schema(bank=None):
     """Use the validator's own bounds for both first output and one correction."""
     schema=_AnchoredPositioning.model_json_schema()
@@ -284,7 +291,8 @@ def positioning_output_schema(bank=None):
     # Exact source quotes/IDs are separate fields and are never filtered.
     cross_activity=r'同一.{0,5}(人|用户|学生).{0,10}(多个|不同|多项)活动'
     source='\n'.join(str(e.get('quote') or '') for e in bank or [] if e.get('kind') in {'resume_experience','student_statement'})
-    exclusions=r'例如|比如|譬如|[（(]如|不是简单查表|[0-9]+\s*(人|条|次|%|％)'
+    exclusions=(r'例如|比如|譬如|[（(]如|不是简单查表|[0-9]+\s*(人|条|次|%|％)|'
+                + _ABSTRACT_INTERPRETATION.pattern)
     if not re.search(cross_activity,source):exclusions+='|'+cross_activity
     no_examples={'pattern':r'[\s\S]*('+exclusions+r')[\s\S]*'}
     for name in ('_AnchoredPoint','_AnchoredNext','_AnchoredUncertainty'):
@@ -345,7 +353,7 @@ def check_plain_interpretation(text, *, bank=None, text_guard):
                  r'(?:报了|报名了|换号|改名|发现了|遇到过|做了|完成了)', text):
         raise ValueError('不要编造具体经历或重复报名示例，即使标为举例也不能当成已有结果；'
                          '让学生使用原有统计与真实记录，未发现重复也可如实说明，不补造活动、姓名或数字')
-    if re.search(r'闭环|分水岭|链条下游|技能意识|技术闭环|价值传递|能力跃迁|数据治理|基础价值|高度重合|数据查看者|端到端|统计口径设计|异常归因|脏数据|指标体系搭建|衔接点|小场景验证|实践颗粒度|分析价值|价值落地|业务指标|控制统计口径', text):
+    if _ABSTRACT_INTERPRETATION.search(text):
         raise ValueError('解释使用了抽象术语，请直接说明具体任务、尚需了解的细节及其用途')
     if re.search(r'\d+\s*(?:人|条|次|%|％)', text):
         raise ValueError('不要杜撰示例人数、条数或比例；请让学生使用已有结果，不编造活动及数字')
