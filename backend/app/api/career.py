@@ -19,7 +19,9 @@ from ._helpers import (
     resolve_request_scope, safe_error, scope_error_response,
 )
 from ..services.career_role_inference import infer_roles_from_skills
-from ..services.self_reflection import ReflectionError, questionnaire, save_reflection, project_record
+from ..services.self_reflection import (
+    ReflectionError, latest_assessment_row, project_record, questionnaire, save_reflection,
+)
 from ..services.db import get_mysql_client, get_neo4j_client, get_redis_client, get_milvus_client
 from ..utils.logger import get_logger
 
@@ -751,26 +753,9 @@ def get_assessment(student_id: str):
     """获取学生的最新自评结果"""
     try:
         require_student_path(student_id, resolve_request_scope())
-        # "Latest" is an authoritative read: an in-flight old reader can refill
-        # a Redis projection after a newer submission invalidates it. Do not let
-        # that projection replace the current owner-bound MySQL ordering.
-
-        mysql = get_mysql_client()
-
-        sql = """
-        SELECT assessment_id, assessed_skills, assessed_abilities, weak_skills, recommended_roles, created_at,
-               reflection_snapshot, submission_id
-        FROM student_self_assessment
-        WHERE student_id = :student_id
-        ORDER BY created_at DESC, id DESC
-        LIMIT 1
-        """
-        results = mysql.execute(sql, {"student_id": student_id})
-
-        if not results:
+        row = latest_assessment_row(get_mysql_client(), student_id)
+        if row is None:
             return jsonify({"success": False, "error": f"未找到自评记录: {student_id}"}), 404
-
-        row = results[0]
         if row.get('reflection_snapshot') is not None:
             return jsonify(project_record(row))
         _parse_json_fields(row, ('assessed_skills', 'assessed_abilities', 'weak_skills', 'recommended_roles'))

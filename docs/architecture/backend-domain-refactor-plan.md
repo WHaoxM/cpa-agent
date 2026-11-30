@@ -230,7 +230,7 @@ backend/
 | **M4** | **`knowledge_graph`** | Neo4j 公共/个人分区、岗位技能课程投影、混合检索 | 真实隔离图和数据库、页面与刷新重读；混合各来源分别记录 |
 | **M5** | **`career_intelligence`** | 地域市场舆情分析、行业职业岗位分析、岗位探索 API/Service 与对应 Prompt 资产 | 真实职业探索入口、来源状态与结果刷新重读 |
 | **M6** | **`career_navigation`** | 本人工作台、结构化报告、路径资料及本域 Prompt；面试/陪伴/实战按实际入口归属 | 对照真实职途导航和报告读回、来源/归属、冻结 257 路由 |
-| **M7** | **`learning_growth`** | 能力自评、技能提升学习资源、成果/心仪岗位存档 | 成长与成果类接口 + 单元测试绿灯 |
+| **M7** | **`learning_growth`** | 技能自述题包与快照、学习资源及进度、个人成果和心仪岗位存档 | 真实页面保存、本人刷新重读、账号隔离、来源与冻结 257 路由 |
 
 #### M3 · 文档智能域（已交付）
 
@@ -460,6 +460,47 @@ packages/python/cpa_platform/config_runtime/prompt_loader.py
 - **确认与报告生成**：仅为建立可核对的 L0 输入，在隔离库用迁移前的 `7926982f` 原服务和真实模型解析一份独立合成简历，得到 `task_9f8f01610e8e` 的真实候选；未在旧端确认或生成报告。这不计为 M6 上传解析通过。随后用 `ea1c2298` 和原 Vue 登录、恢复该候选并按一次确认。真实 worker 创建 `R1 task_e2876bcd4c28a63767e5afba28111de6`，MySQL 只有一次认领和一份 `completed` 报告 `resume_0897516726cc9b7387b0d5f43214851f`（同 ID 重投递被 `already_claimed_or_terminal` 拒绝）。确认资料内容 SHA-256 `7980e782613fc7495495ff74aa89830650e66dfc868a3cd2d4ddc75f5dd9863d` 等于原上传文件，报告 SHA-256 `d4b1b50feff987e8691301f472662a45c038b37b975a94239c47d9aae3ab5f06` 与实际持久内容相符。九个章节、已确认来源和报告主体均已从权威记录核对；`quality_status=model_interpretation_unverified`，不代表模型结果准确或原文件已核真。
 - **本人回访与他人隔离**：独立 Playwright MCP 在真实职途导航见到「你的经历与能力证据」及可回对合成简历的项目证据；首次报告 GET 200，刷新同任务后报告详情 GET 200、同一 report ID、确认任务、`analysisVersion=20` 和 `improvementsVersion=9`，未重新生成。另一合成学生独立登录后访问该报告只收到 404「当前简历报告不存在」，不泄露内容。普通职业报告列表为 200 空数组，未验证 L4 的正向产出；「后端开发路径」没有发布记录，真实页面和接口保持 `404 / pathway_not_found`，不把空库读路径当作公开数据验收。
 - **收尾与重放**：使用隔离 MySQL/Redis、原前端 `2212a11` 和独立的真实 worker。用旧版 `7926982f` 只解析合成简历并退出；切回 M6 登录同一合成账号，从 `/app/student/career-navigation?task_id=<该账号的候选任务>` 恢复并确认一次，新报告自动出现；刷新并打开「简历诊断报告」，用另一合成账号仅验证已知测试报告的 404。此次旧源临时服务和候选服务已停，三个 M6 合成账号及其数据、两条同 ID 且 owner/参数相符的 QA 图谱待投递、专属浏览器和一次性源码/构建均已回收；不碰 M5 留存、不部署或推送。
+
+#### M7 · 学习成长域（当前 Goal）
+
+以 `03f369cd` 为基线。原 Vue `2212a11` 的「技能自评」走 `/app/exams` → `/api/career/assessment{,/questionnaire,/<student_id>}`，不是旧 `/api/pipeline/ext/exams`。原「技能提升」走 `/app/student/learning` → `/api/learning/courses{,/<id>}` 与 `/api/learning/learning/progress{,/<owner>}`；「心仪岗位」走 `/app/student/favorites` → `/api/saved-jobs`，由原岗位目录发布事实提供来源。已登录的隔离真页面回查到题包 200、本人未提交 404、课程/进度 200 空、心仪岗位和目标方向 200 空；隔离库当时无课程、章节或已审核岗位，不以空列表当正向验收。
+
+```mermaid
+flowchart LR
+  Vue[原技能自评、学习中心、心仪岗位] --> Flask[原 Flask 与 RequestScope]
+  Flask --> Old[career 路由、自述服务、learning 路由、收藏仓库]
+  Old --> DB[MySQL 题包快照、课程、进度和收藏]
+  Old --> Source[职业情报的发布版本与课程图谱]
+  Plan[原行动计划与练习页面] --> Store[Agent 行动计划持久化与练习证据]
+```
+
+```mermaid
+flowchart LR
+  Vue[同一 Vue/页面] --> Flask[同一 endpoint、RequestScope 和响应]
+  Flask --> Growth[learning_growth: 自述、课程进度、个人收藏]
+  Plan[原计划交接和来源校验] --> Practice[learning_growth: 本人练习证据]
+  Growth --> DB[同一 MySQL 权威行和事务]
+  Practice --> DB
+  Flask --> Graph[原课程体系图谱，不迁]
+  Growth --> Source[原岗位发布快照校验，不迁]
+```
+
+```text
+domains/cpa-core/cpa_core/domains/learning_growth/   [新增]
+├── self_reflection.py、assets/self_reflection_questionnaire.json [迁入自述快照和原题包]
+├── learning.py、course_catalog.py、assets/course_categories.json [迁入 MySQL 课程、章节、记录与显示标签]
+├── archives.py                                      [迁入本人收藏/目标方向，继续核对原发布来源]
+└── practice.py                                      [迁入本人提交证据，复用原计划和附件接线]
+backend/
+├── app/api/{career,learning,favorites}.py            [保留注册与鉴权，桥接原契约]
+├── app/services/{self_reflection,course_catalog}.py  [薄兼容，不保留旧题包副本]
+├── app/repositories/favorites_repo.py                [接原数据库与发布策略；市场数据读取留宿主]
+└── app/services/agent_runtime/action_plan_store.py   [保留计划状态、来源、schema 和附件权威边界]
+```
+
+- **实施与边界**：先迁题包与快照，再迁目录、章节进度和学习报告的业务实现，最后迁 owner 归档规则及本人练习证据，不改原 UI、不改 MySQL schema/事务或 Neo4j 图谱投影。课程展示标签不是公共技能词典。已发布岗位的事实、审核、市场和版本策略仍由相应来源模块提供；收藏拥有的是本人保存记录。原通用计划/文件、画像、旧测评推荐仍由原入口接续，不新建 Agent 或另一个结果体系。
+- **验收**：端到端只用原真实页面和隔离合成数据。保存一次自述、刷新同一 owner 的题包版本/答案摘要（含明确未知选项）；从可追溯合成课程完成章节标记、刷新/重新进入读回同一章节，检查权威进度，打开材料不代替保存。用另一合成学生验证不能读取前一位的私有结果；按原发布输入验岗位收藏的本人回读，练习证据依赖真实已有计划入口，缺前置如实记未覆盖，不直接造成果冒充流程。路由冻结 257，题包、标签资产字节不变，不运行单元或 mock 用例。只清理本轮脚手架和合成数据。
+- **代码回查**：隔离 Flask 工厂生成的 257 条 method/path/endpoint 逐条与冻结表一致（SHA-256 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`）。题包与分类资产的 Git blob 未变；真实注册读取到 `reflection-v1-88eac1a578317ed9`。这些不是页面写入验收。
 
 每个域的标准目录模板（保持极简扁平，不套娃）：
 ```text

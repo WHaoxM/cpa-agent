@@ -41,7 +41,7 @@ HTTP 模式通过真实账号完成技能自述并保存：选择方向、逐项
 
 ## 题包与持久化边界
 
-- `backend/config/self_reflection_questionnaire.json` 迁移原页面 5 个方向、15 个细分赛道的 218 个技能主题与原五档自述，新增未知选项；删除旧 `required` 等评分字段。它是产品自述提纲，不是经过验证的测量量表或招聘依据。
+- [学习成长域的自评题包](../../../../domains/cpa-core/cpa_core/domains/learning_growth/assets/self_reflection_questionnaire.json)保留原页面 5 个方向、15 个细分赛道的 218 个技能主题与原五档自述，以及未知选项；不含旧 `required` 等评分字段。它是产品自述提纲，不是经过验证的测量量表或招聘依据。
 - 服务端按题包规范内容生成版本。答题期间版本变化时拒绝保存，页面保留未提交回答，只有学生确认后才清空并读取新题目重新核对；不静默迁移旧选择。
 - 迁移 `0015_self_reflection` 在原自评表新增可空的 `reflection_snapshot`、`submission_id` 与 owner＋提交标识唯一约束；不改写旧行，不在请求中自动建列。先按既有迁移手册升级目标环境，隔离回放不代表共享开发库已升级。
 - 相同标识与内容重试读回原记录；内容不同冲突。新自评新增一行，旧行不覆盖；幂等重放不因题包更新而重算或晋升为最新。保存结果和最新读取都核对权威 MySQL，最新按 `created_at DESC,id DESC`，不使用旧 Redis 投影替代最近记录。
