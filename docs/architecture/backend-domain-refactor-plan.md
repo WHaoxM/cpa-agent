@@ -390,6 +390,12 @@ cpa-xingtu/                                             [复用原版组件、�
 - **边界与顺序**：① 目录、地域市场门禁及方向推断先脱离 Flask；保持冷启动来源状态、当前缓存键、区分两类入口（兴趣短词与技能输入）和已发布岗位准入。② 迁探索读写与提示词；宿主继续负责本人认证、公共 JD 审核/发布、已确认简历读取、会话、计划、证据读取、模型与事务适配。③ 保留 Celery/outbox、原授权和任务版本门禁；发布指纹跟踪迁移后的真实文件及提示词，不能混跑新旧 API/worker 或让旧的在途任务绕过版本检查；未来上线须先处理在途任务并同步切换。Harness `ce7073d512`（MIT）不变，复用既有 [Celery 任务与重试](https://docs.celeryq.dev/en/stable/userguide/tasks.html) 和 [Pydantic 模型校验](https://docs.pydantic.dev/latest/concepts/models/) 能力，无新平台实现。
 - **验收和未知**：在隔离 MySQL/Redis 和独立 Playwright MCP 从原舆图选方向，核对详情、明确的地区市场不可用、进入探索后比较两条目录方向并保存、刷新同一个 owner 草稿。真实 worker 与 provider 可用时从页面提交一条不带真实个人数据的分析，追踪同一个 run/turn、来源和结果，再刷新重读，不冒充经核验市场或学生能力结论。若依赖实际拒绝，核对同一权威任务及页面展示的状态，分别说明未完成的成功路径，不使用假模型或假结果。知识图谱、通用职业导航报告和学习中心不迁；预期无需 schema 迁移，冻结路由 257 不变。
 
+**当前情况**（候选 `7a7622e7`）：Flask 实际路由 257 条逐行一致，7 段迁移后的提示词及组合分析指令与原 Python 文字一致。独立 CLI 与 Playwright MCP 已验收岗位舆图、市场字段未误用、两方向比较、同一草稿刷新（`exp_dc40fd621ff64523a11b59b7`，revision 1 → 3）；MySQL 回读确认同一 owner、无已发布岗位、无已确认简历、未创建尝试轮次。
+
+首次真实浏览器分析 `turn_9e452c92165841768e5077c6` / `run_f5d532da4017487bb865b15a67556bad` 已持久绑定。同一 Celery 任务首次认领在 MySQL 检查点报 `1267`；依据[已有兼容记录](../guides/pipeline-event-journal.md)及[上游 #55](https://github.com/tjni/langgraph-checkpoint-mysql/issues/55)，只对隔离 QA 的 4 张新建检查点表调用现有 `align_checkpoint_collation`。未改运行时、日常库或业务表。原任务按真实 UTC 租约到期由原 outbox 恢复，真实读取三份资料并调用 Qwen，但校验拒绝，重读同一 turn 显示失败、保留消息且无计划。
+
+第二条不同的合成自述（`run_fef03d419b83429bb43b6261b5005c6d` / `turn_3c92ae276cc9496481212edd`）的最小隔离诊断只记异常位置：真实首轮模型在 `comparisons` 项的对象字段门禁被拒，既有一次纠正又在顶层字段门禁被拒。页面刷新得到原失败而非假成功。参考[千问结构化输出说明](https://help.aliyun.com/en/model-studio/qwen-structured-output)（JSON Object 本身不约束字段），把两处精确对象契约写回业务提示词，纠正携带当前明确请求及对应字段要求；保留现有校验、来源边界、一次纠正和 provider。修正后须从正常页面重新验证成功与持久重读，目前未记通过。
+
 每个域的标准目录模板（保持极简扁平，不套娃）：
 ```text
 domains/<domain_name>/

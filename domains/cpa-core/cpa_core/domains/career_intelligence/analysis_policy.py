@@ -112,7 +112,7 @@ def validate_analysis(value, roles, *, allow_proposal=True, positioning_evidence
                       require_grounding=False, redact):
     guard = partial(_public_model_text, redact=redact)
     fields = {'reply', 'question', 'comparisons', 'proposal', 'review'}
-    strict(value, fields | {'positioning'})
+    _require_shape(value, fields | {'positioning'}, '顶层')
     if set(value) - {'positioning'} != fields:
         raise ValueError('分析尚未形成完整结构，请保留输入后重试')
     # Personal reading has one canonical body below. Do not force a second,
@@ -126,8 +126,8 @@ def validate_analysis(value, roles, *, allow_proposal=True, positioning_evidence
     if not isinstance(rows, list) or len(rows) > 8:
         raise ValueError('比较范围不符')
     grouped = {}
-    for row in rows:
-        strict(row, {'role', 'connection', 'unknown'})
+    for index, row in enumerate(rows):
+        _require_shape(row, {'role', 'connection', 'unknown'}, f'comparisons[{index}]')
         if row.get('role') not in roles:
             raise ValueError('分析包含未选择的方向')
         target = grouped.setdefault(row['role'], {'connection': [], 'unknown': []})
@@ -189,3 +189,12 @@ def validate_analysis(value, roles, *, allow_proposal=True, positioning_evidence
             result['comparisons'] = [{'role':position['role'],'connection':position['starting_point'],
                 'unknown':'具体实现范围还需本人说明，不能从未记录推断为没有做过。'}]
     return result
+
+
+def _require_shape(value, fields, location):
+    """Report the allowed keys to the existing correction without echoing model data."""
+    try:
+        strict(value, fields)
+    except ValueError as exc:
+        allowed = ', '.join(sorted(fields))
+        raise ValueError(f'{location}必须是 JSON 对象且只能包含字段：{allowed}。') from exc

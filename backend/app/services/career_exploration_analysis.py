@@ -343,7 +343,8 @@ def run_analysis_step(*, mysql, run_id, sid, repository, claim_token, invoke, pa
         # runner or an unbounded repair loop. Both calls share the usage ledger.
         from .career_exploration import model_json
         repair_evidence = ({'read_evidence_and_student_message': json.loads(body)} if plan or row['round_id'] else
-            {'positioning_evidence': model_context.get('positioning_evidence',bank), 'roles':context['roles'],
+            {'student_message': row['message'],
+             'positioning_evidence': model_context.get('positioning_evidence',bank), 'roles':context['roles'],
              'coverage':'与首轮相同的已读本人及方向原文依据；不重复画像解释、历史助手答复和资料包装；未截断原文。'})
         stage_format=answered_repair_format(bank) if not plan and not row['round_id'] else None
         projected = model_json(analysis_instruction(bank,native_schema=bool(stage_format)) +
