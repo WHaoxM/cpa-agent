@@ -168,9 +168,14 @@ backend/
 
 ### Milestone 2 ~ 7：按业务域逐个拆出（每次只拆 1 个域，由易到难）
 
-#### M2 · 身份域（当前交付）
+#### M2 · 身份域（已交付）
 
 基线 `e89ab265`。M2 迁出 `auth` Blueprint 的平台账号功能及其身份服务；`/api/profile/student/...` 的简历、画像、职业资料和可选 `student_profile` 同步仍在旧域，仅将旧档案写入口的 `user_account` 读写委托给身份域。不改变已有路由、端点名称、响应、数据库列或授权；不做数据迁移。
+
+**完成证据**（实现提交 `f88e4af9`）：离线真实应用启动比对全部 257 条 Flask 路由，冻结 SHA-256 不变；旧 Blueprint、`AccountUser` 和 Redis 登出适配器导入指向同一对象。按 Docker COPY 结构还原的临时布局也成功从两个窄目录加载平台包和身份域，未实际构建或部署镜像。
+
+- **独立真人入口 E2E `passed`**：browser-use CLI 后串行 Playwright MCP；`cpa-xingtu@2212a11:5194 → f88e4af9:5109`，只用隔离 MySQL `0023`、Redis `:16479` 和单独合成学生。匿名 `/app/profile` 向登录页跳转，资料和本人接口 401；真实登录后显示本人档案。无 CSRF PATCH 返回 400 且初始签名、rev0 不变；真实表单保存 200，可见保存及回读提示；刷新实际 GET 回到相同账号、新签名和 rev1。
+- **持久状态与回收**：隔离 MySQL 确认同一 owner、签名更新、rev1，其他资料和 `auth_epoch=0` 不变、没有学生画像绑定。随后用同一表单恢复初始签名，再刷新回读 rev2；且登出 200 后资料和本人接口均 401。隔离 HTTP Cookie 实测 HttpOnly、SameSite=Lax（仅本地 QA `Secure=false`）。主线程复核 MySQL 恢复状态后只回收 M2 合成账号与夹具；独立浏览器、旧 QA 前端及重复压缩包均已回收，保留当前隔离环境供 M3。没有运行现用库 DDL、修改真实账号或推送。
 
 ```mermaid
 flowchart LR
@@ -220,7 +225,7 @@ backend/
 
 | Milestone | 目标业务域 | 主要迁入源码与归属资产 | 验收标准 |
 |---|---|---|---|
-| **M2** | **`identity`**（最轻，练手） | 登录鉴权、用户表/Profile API 与 Service | 路由快照一致 + 登录/鉴权 401 严格模式测试绿灯 |
+| **M2** | **`identity`** | 登录鉴权、用户表/Profile API 与 Service | 257 条路由一致，独立真实登录、本人读写重读、CSRF 拒绝和登出见上文 |
 | **M3** | **`document_intelligence`** | 简历/文档上传解析、`pipeline/entity_extractor`（更名归位）、原 `config/` 里的 `dictionary_loader` / `schema_loader` 与对应词典资产 | 上传/解析/抽取链路测试绿灯 + `config/` 不再混放文档词典 |
 | **M4** | **`knowledge_graph`** | Neo4j 图谱构建、技能-岗位-课程关联、混合检索（`hybrid_retrieve`） | Docker Neo4j/MySQL 启动后 `test_hybrid_retrieve_explain.py` 绿灯 |
 | **M5** | **`career_intelligence`** | 地域市场舆情分析、行业职业岗位分析、岗位探索 API/Service 与对应 Prompt 资产 | 对应探索类接口 + 单元测试绿灯 |
@@ -257,4 +262,4 @@ domains/<domain_name>/
 
 ## 本机拉取与日常开发建议
 
-按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。M0 已交付；M1 复用当前隔离环境和冻结证据，不将旧浏览器结果冒充新版本验收。
+按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。M0–M2 已交付；M3 复用当前隔离环境和冻结路由证据，不将旧浏览器结果冒充新版本验收。
