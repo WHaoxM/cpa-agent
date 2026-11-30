@@ -109,7 +109,12 @@ flowchart LR
 ---
 
 ### Milestone 1：斩断两个隐藏循环依赖（抽出 L0 `cpa_platform` 最小骨架）（~2 小时）
-**目标**：只解耦共享机制，不迁业务域、不改业务授权、队列、配置资产或 Agent 运行时。基线 `0bed7743`；M0 的真实隔离环境可复用，M1 尚需重新验收。
+**M1 已验收**：实现提交 `4702d741`，从 M0 `0bed7743` 的真实隔离环境复验。只解耦共享机制，不迁业务域、不改业务授权、队列、配置资产或 Agent 运行时。`Principal`/`RequestScope` 与旧 `media.jobs:celery_app` 均为同一对象的兼容导出。
+
+- **路由和打包布局**：源码与按镜像 COPY 路径重建的临时布局都实际初始化了 Flask，257 条路由与冻结表相同；后者也证实从 `platform-src` 加载共享包。BuildKit 检查等待无响应后中止，未构建或发布镜像。原空库初始化哈希阻塞与 M0 相同。
+- **独立浏览器 `passed`**：先用 browser-use 0.1.13，后用 Playwright MCP 独立上下文；`cpa-xingtu@c4a420c:5194` → `4702d741:5109`。匿名进入登录，两个本人接口 401；真实 CSRF 与登录 200，显示合成学生及学习进展；刷新实读同一 owner/role 与完整首页结果。
+- **实际 Celery 与 MySQL `passed`**：浏览器同源实际 DOCX POST 200，一次提交 `file_49215b0f7b604ccdb2d3f0d23c62e2ca`；任务 `cpa-media-ingest-file_49215b0f7b604ccdb2d3f0d23c62e2ca-1` 在 `app.services.job_runtime:celery_app` 的 `cpa.media` worker（本地 Celery 5.3.6）上确实收到并完成。事件按同一 ID `queued → ingesting → ready`；刷新后本人接口仍读到 `ready` 与预期文本。独立 MySQL 重读确认同一合成 owner、queue `cpa.media`、job `completed`、`full_text` 标记和 SHA-256 `a4d816b03e34e83a322269c5a482454b9e692017c280c7e64bf25f66fae278be`。仅用任务自己的合成资料，无 OCR/模型或现用库操作。
+- **收尾**：浏览器、M1 专用 worker、合成 DOCX 与暂存目录、隔离库该文件和三个解析记录已回收。当前 HTTP、前端、合成登录账号及隔离库/Redis 为 M2 继续复用，不启动公共服务或推送。
 
 ```mermaid
 flowchart LR
