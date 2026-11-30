@@ -12,7 +12,7 @@ import uuid
 
 from sqlalchemy import text
 
-from .agent_runtime.media.jobs import PIPELINE_QUEUE, celery_app
+from .job_runtime import PIPELINE_QUEUE, celery_app
 from .db.mysql_client import get_mysql_client
 from .pipeline import L0ParseResumePipeline
 from ..utils.logger import get_logger

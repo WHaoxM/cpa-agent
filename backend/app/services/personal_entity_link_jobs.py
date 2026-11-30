@@ -12,7 +12,7 @@ import logging
 
 from celery.signals import worker_ready
 
-from .agent_runtime.media.jobs import celery_app
+from .job_runtime import celery_app
 from .personal_entity_links import publish_reviewed_entity_links
 from .personal_graph import PersonalGraphSuperseded
 

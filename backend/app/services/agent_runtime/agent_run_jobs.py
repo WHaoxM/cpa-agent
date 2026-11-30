@@ -18,7 +18,7 @@ from .agent_run_store import (
     AgentRunRepository,
     get_agent_run_repository,
 )
-from .media.jobs import AGENT_QUEUE, celery_app
+from ..job_runtime import AGENT_QUEUE, celery_app
 from ...utils.logger import get_logger
 
 

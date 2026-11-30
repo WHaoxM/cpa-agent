@@ -6,19 +6,19 @@
 
 from __future__ import annotations
 
-import os
-from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Optional
 
-import yaml
+from cpa_platform.config_runtime.loader import (
+    RulesConfigError,
+    _deep_merge,
+    _load_yaml,
+    load_rule_layers,
+    resolve_workspace_dir as _resolve_workspace_dir,
+)
 
 _RULES: Optional["RulesConfig"] = None
-
-
-class RulesConfigError(Exception):
-    """规则配置加载或校验失败"""
 
 
 @dataclass(frozen=True)
@@ -85,73 +85,7 @@ def _defaults_rules_dir() -> Path:
 
 
 def resolve_workspace_dir() -> Optional[Path]:
-    explicit = os.environ.get("WORKSPACE_PATH", "").strip()
-    if explicit:
-        path = Path(explicit)
-        if not path.is_dir():
-            raise RulesConfigError(f"WORKSPACE_PATH 目录不存在: {path}")
-        return path
-
-    workspace_id = os.environ.get("WORKSPACE_ID", "default")
-    path = _repo_root() / "workspace" / workspace_id
-    return path if path.is_dir() else None
-
-
-def _load_yaml(path: Path) -> Dict[str, Any]:
-    if not path.is_file():
-        raise RulesConfigError(f"配置文件不存在: {path}")
-    with path.open("r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
-        raise RulesConfigError(f"YAML 根节点必须是对象: {path}")
-    return data
-
-
-def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
-    result = deepcopy(base)
-    for key, value in override.items():
-        if (
-            key in result
-            and isinstance(result[key], dict)
-            and isinstance(value, dict)
-        ):
-            result[key] = _deep_merge(result[key], value)
-        else:
-            result[key] = deepcopy(value)
-    return result
-
-
-def _leaf_paths(data: Dict[str, Any], prefix: str = "") -> Set[str]:
-    paths: Set[str] = set()
-    for key, value in data.items():
-        path = f"{prefix}.{key}" if prefix else str(key)
-        if isinstance(value, dict) and value:
-            paths.update(_leaf_paths(value, path))
-        else:
-            paths.add(path)
-    return paths
-
-
-def _is_path_allowed(path: str, allowed: List[str]) -> bool:
-    return any(path == item or path.startswith(item + ".") for item in allowed)
-
-
-def _validate_workspace_override(
-    override: Dict[str, Any],
-    allowed: List[str],
-) -> None:
-    if not override:
-        return
-    invalid = [
-        p for p in sorted(_leaf_paths(override))
-        if not _is_path_allowed(p, allowed)
-    ]
-    if invalid:
-        raise RulesConfigError(
-            "workspace overrides/rules.yaml 含未授权键: "
-            + ", ".join(invalid)
-            + f"；允许路径见 override_whitelist.yaml: {allowed}"
-        )
+    return _resolve_workspace_dir(_repo_root())
 
 
 def _load_defaults() -> Dict[str, Any]:
@@ -166,34 +100,11 @@ def _load_defaults() -> Dict[str, Any]:
 
 def _build_rules_config() -> RulesConfig:
     defaults = _load_defaults()
-    whitelist_path = _defaults_rules_dir() / "override_whitelist.yaml"
-    whitelist = _load_yaml(whitelist_path)
-    allowed = whitelist.get("allowed") or []
-    if not isinstance(allowed, list):
-        raise RulesConfigError("override_whitelist.yaml: allowed 必须是列表")
-
-    workspace_dir = resolve_workspace_dir()
-    override_path = (
-        workspace_dir / "overrides" / "rules.yaml"
-        if workspace_dir
-        else None
+    merged = load_rule_layers(
+        defaults,
+        whitelist_path=_defaults_rules_dir() / "override_whitelist.yaml",
+        resolve_workspace_dir=resolve_workspace_dir,
     )
-    override: Dict[str, Any] = {}
-    if override_path and override_path.is_file():
-        with override_path.open("r", encoding="utf-8") as f:
-            raw_override = yaml.safe_load(f)
-        # workspace override 允许为空（仅注释）→ 视作无覆盖
-        if raw_override is None:
-            override = {}
-        elif isinstance(raw_override, dict):
-            override = raw_override
-        else:
-            raise RulesConfigError(
-                f"workspace overrides/rules.yaml 根节点必须是对象: {override_path}"
-            )
-        _validate_workspace_override(override, allowed)
-
-    merged = _deep_merge(defaults, override)
 
     for section in ("matching", "thresholds", "scoring_tables"):
         if section not in merged:

@@ -7,6 +7,10 @@ import warnings
 
 warnings.filterwarnings("ignore", message=".*resource_tracker.*")
 
+from _cpa_platform_path import ensure_platform_path
+
+ensure_platform_path()
+
 from flask import Flask
 
 from .config import Config

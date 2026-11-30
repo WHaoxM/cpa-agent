@@ -109,13 +109,55 @@ flowchart LR
 ---
 
 ### Milestone 1：斩断两个隐藏循环依赖（抽出 L0 `cpa_platform` 最小骨架）（~2 小时）
-**目标**：解决老 `backend/` 里导致所有模块缠死在一起的两大元凶，**先不动任何业务代码逻辑**。
+**目标**：只解耦共享机制，不迁业务域、不改业务授权、队列、配置资产或 Agent 运行时。基线 `0bed7743`；M0 的真实隔离环境可复用，M1 尚需重新验收。
 
-1. 新建 `packages/python/cpa_platform/`：
-   - **`auth_context/`**：从 `backend/app/api/_helpers.py` 抽离 `Principal` 与 `RequestScope`（斩断 9 处 `tools/middleware -> api` 反向依赖），原 `_helpers.py` 保留 re-export 兼容；
-   - **`jobs/`**：从 `backend/app/services/agent_runtime/media/jobs.py` 抽离共享 `celery_app`（斩断 7 个业务任务文件被迫依赖 `agent_runtime` 的循环），原文件保留 re-export；
-   - **`config_runtime/`**：迁入 3 个纯通用引擎（`loader`、`prompt_loader`、`integration_loader`），不含任何业务 Prompt/词典/规则资产。
-2. **验收**：路由与 M0 快照相同，真实浏览器登录、受保护首页及刷新重读通过，至少一条由迁移后的共享 Celery 入口承载的实际业务任务从入口到 worker 再到结果重读完成；核对受迁移影响的非 Agent 调用者不再引用旧入口。保持身份、配置加载、队列名和兼容路径，再本地提交。
+```mermaid
+flowchart LR
+  B[真实 HTTP 前端] --> A[现有账号中间件与会话]
+  A --> P[相同 Principal / RequestScope]
+  P --> H[本人首页与刷新]
+  P --> U[本人合成附件上传]
+  U --> E[已持久化 queued 与现有任务载荷]
+  E --> W[真实 worker 读取和解析]
+  W --> R[本人接口重读结果及权威 MySQL 状态]
+```
+
+```mermaid
+flowchart LR
+  subgraph Existing[原依赖]
+    Am[账号中间件] --> Ah[API helpers]
+    Jm[七个非 Agent jobs 模块] --> Jold[Agent media jobs]
+    C0[后端配置入口] --> Y0[原配置和 workspace]
+  end
+  subgraph Proposed[M1 依赖]
+    A1[账号中间件与 API] --> Types[cpa_platform.auth_context]
+    J1[主应用与各任务] --> Host[CPA job_runtime 任务组合]
+    Host --> Factory[cpa_platform.jobs / 原生 Celery]
+    Factory --> Redis[隔离 Redis]
+    Redis --> Worker[原任务体，真实 worker]
+    Worker --> DB[隔离 MySQL 结果]
+    C1[原 config 适配入口] --> C2[cpa_platform.config_runtime]
+    C1 --> Y1[原资产路径及配置覆盖]
+  end
+```
+
+```text
+packages/python/cpa_platform/                    [新增唯一公共源码，不含 CPA 资产]
+├── auth_context.py                             [迁入不可变认证类型]
+├── jobs.py                                     [迁入 Celery 传输默认值和创建机制]
+└── config_runtime/{loader,prompt_loader,integration_loader}.py  [迁入通用加载]
+backend/
+├── _cpa_platform_path.py                        [新增源码路径接入，不改 mkg 安装]
+├── app/{api/_helpers,middleware,services}        [修改引用，旧类型和任务入口保留]
+├── app/services/job_runtime.py                  [新增 CPA 任务、队列和定时表的唯一组合]
+├── config/{loader,prompt_loader,integration_loader}.py  [保留旧入口、路径和资产]
+└── Dockerfile                                   [显式加入窄命名构建上下文]
+```
+
+1. 身份只迁 `Principal`、`RequestScope` 两个数据类型；Flask 当前 principal、owner 判断与 worker claim 验证留原位。对照 ADR-0003 与本机 DeepSeek Harness `ce7073d512`（MIT，`packages/core/session/src/index.ts`）的会话职责，星途 Flask 账号与 MySQL owner 不是 Harness 会话身份；本阶段不复制或替换其会话和 Agent 行为。
+2. 公共 Celery 工厂接收宿主队列、import list 和 Beat 配置；由 `app.services.job_runtime` 创建单一实例，原 `media.jobs:celery_app` 保留别名和媒体任务。复用 [Celery imports 配置](https://docs.celeryq.dev/en/stable/userguide/configuration.html#imports)，不替换任务协议、序列化或 Redis transport。原主题名、任务载荷和旧 worker/Beat 启动路径不变。
+3. 规则/Prompt/集成保持已有公开入口、工作区权限白名单、资产定位与 `.env`/YAML 优先级：平台实现通用机制，CPA 适配器继续拥有路径、业务规则类型和资产。容器仍以 `backend/` 为主上下文；从根目录构建 `docker buildx build --build-context cpa_platform_src=./packages/python -f backend/Dockerfile backend`，不把根目录凭据、模型或缓存纳入主构建上下文。旧正式 Compose 继续引用已验证镜像，不重启共享服务。
+4. 验收：M0 路由清单逐项不变；实际浏览器严格登录、本人首页与刷新重读；同源真实 DOCX 附件经新共享 Celery 入口和 `cpa.media` 队列进入老任务体，记录同一 file/task ID、权威持久状态与本人接口重读。使用仅含文本的合成 DOCX（普通 `.txt` 走同步路径，不能证明队列），不依赖 OCR 或模型。不把部署镜像构建或 E2E 未验收项标为通过。
 
 ---
 

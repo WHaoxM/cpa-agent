@@ -1,6 +1,6 @@
 """Periodic official-source verification, separate from public HTTP reads."""
 
-from .agent_runtime.media.jobs import celery_app
+from .job_runtime import celery_app
 from .job_source_verification import refresh_verified_feed
 from ..utils.logger import get_logger
 

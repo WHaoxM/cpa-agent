@@ -19,39 +19,15 @@ import json
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from flask import g, has_request_context, jsonify, request
 
+from cpa_platform.auth_context import Principal, RequestScope
+
 from ..exceptions import ErrorCode
 
 logger = logging.getLogger("cpa-agent.api.helpers")
-
-
-@dataclass(frozen=True)
-class Principal:
-    """Authenticated runtime identity resolved by the server."""
-
-    principal_id: str
-    student_id: str
-    source: str = "demo"
-
-
-@dataclass(frozen=True)
-class RequestScope:
-    """Trusted request scope used for user-owned resources."""
-
-    principal: Principal
-    session_id: Optional[str] = None
-
-    @property
-    def principal_id(self) -> str:
-        return self.principal.principal_id
-
-    @property
-    def student_id(self) -> str:
-        return self.principal.student_id
 
 
 _agent_worker_identity: ContextVar[Optional[Tuple[Principal, Callable[[str, str], bool], str, str]]] = ContextVar(

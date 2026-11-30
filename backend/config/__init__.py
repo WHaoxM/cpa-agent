@@ -1,3 +1,7 @@
+from _cpa_platform_path import ensure_platform_path
+
+ensure_platform_path()
+
 from .loader import (
     RulesConfig,
     RulesConfigError,

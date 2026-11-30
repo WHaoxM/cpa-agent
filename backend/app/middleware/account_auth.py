@@ -12,7 +12,7 @@ from flask_session import Session
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from redis import Redis
 
-from ..api._helpers import Principal
+from cpa_platform.auth_context import Principal
 
 _DEFAULT_SECRET = "cpa-agent-insecure-default-do-not-use-in-production"
 

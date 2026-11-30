@@ -46,7 +46,7 @@ class DevAuthMiddleware:
 
     @staticmethod
     def _inject_dev_principal() -> None:
-        from ..api._helpers import Principal
+        from cpa_platform.auth_context import Principal
         from ..config import Config
 
         # A configured platform account adapter is authoritative even on loopback.
@@ -74,7 +74,7 @@ class DevAuthMiddleware:
 
 def _has_existing_principal() -> bool:
     """检查是否已有认证适配器设置了 principal"""
-    from ..api._helpers import Principal
+    from cpa_platform.auth_context import Principal
     raw = getattr(g, "cpa_principal", None) or getattr(g, "principal", None)
     if isinstance(raw, Principal):
         return True

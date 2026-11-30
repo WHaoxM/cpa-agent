@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .agent_runtime.media.jobs import celery_app
+from .job_runtime import celery_app
 from .personal_graph import PersonalGraphSuperseded, publish_confirmed_personal_graph
 
 GRAPH_QUEUE = "cpa.graph"
