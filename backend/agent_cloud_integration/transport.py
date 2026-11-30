@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from secrets import compare_digest
 from urllib.parse import urlsplit
@@ -20,6 +21,7 @@ _SECRET = re.compile(r"[A-Za-z0-9_-]{43,128}")
 _THREAD_PATH = re.compile(r"/v1/threads/thr_[a-f0-9]{16}")
 _EVENTS_PATH = re.compile(r"/v1/threads/thr_[a-f0-9]{16}/events")
 _TURN_PATH = re.compile(r"/v1/threads/thr_[a-f0-9]{16}/turns(?:/stream)?")
+_MAX_MOUNTED_TURN_BYTES = 512 * 1024
 
 
 class CloudPilotUnavailable(RuntimeError):
@@ -50,6 +52,7 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
     """Expose only the native pilot paths to the trusted Flask process."""
     from edge.http_api import create_http_app
     from contracts import ActorScope
+    from starlette.requests import ClientDisconnect, Request
     from starlette.responses import JSONResponse
 
     _require_token(token)
@@ -79,36 +82,54 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
             return
         identity_headers = {b"authorization", b"x-cpa-student-id",
                             b"x-actor-user-id", b"x-actor-tenant-id", b"x-actor-role",
-                            text_attachment.HEADER}
+                            b"x-cpa-mounted-text"}
         forwarded = [(k, v) for k, v in headers if k.lower() not in identity_headers]
         forwarded.extend([
             (b"x-actor-user-id", owner.encode("ascii")),
             (b"x-actor-tenant-id", TENANT.encode("ascii")),
             (b"x-actor-role", b"user"),
         ])
-        pages = [v for k, v in headers if k.lower() == text_attachment.HEADER]
         turn_thread = path.split("/")[3] if method == "POST" and _TURN_PATH.fullmatch(path) else None
-        if turn_thread and (pages or enable_text_attachments):
+        if turn_thread:
             actor = ActorScope(tenant_id=TENANT, user_id=owner, role="user")
             thread = runtime.store.get_thread(actor, turn_thread)
-            needs_page = thread is not None and thread.app_id == text_attachment.APP_ID
-            if needs_page or pages:
+            if thread is not None and thread.app_id == text_attachment.APP_ID:
                 try:
-                    if not enable_text_attachments or not needs_page or len(pages) != 1:
-                        raise ValueError
-                    page = text_attachment.decode_page(pages[0])
-                except ValueError:
+                    incoming = Request(scope, receive)
+                    if (not enable_text_attachments
+                            or incoming.headers.get("content-type", "").split(";")[0] != "application/json"):
+                        raise ValueError("mounted text profile is unavailable")
+                    body = bytearray()
+                    async for chunk in incoming.stream():
+                        if len(body) + len(chunk) > _MAX_MOUNTED_TURN_BYTES:
+                            raise ValueError("mounted turn exceeds its transport budget")
+                        body.extend(chunk)
+                    payload = json.loads(body)
+                    if not isinstance(payload, dict):
+                        raise ValueError("invalid turn payload")
+                    page = text_attachment.validate_text(payload.pop(text_attachment.BODY_FIELD, None))
+                    native_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                except (ClientDisconnect, ValueError):
                     await JSONResponse({"detail": "Invalid mounted text context."}, status_code=400)(scope, receive, send)
                     return
+                clean_headers = [(k, v) for k, v in forwarded if k.lower() not in
+                                 {b"content-length", b"transfer-encoding"}]
+                clean_headers.append((b"content-length", str(len(native_body)).encode("ascii")))
+                body_received = False
+
+                async def receive_native_body():
+                    nonlocal body_received
+                    if body_received:
+                        return await receive()
+                    body_received = True
+                    return {"type": "http.request", "body": native_body, "more_body": False}
+
                 binding = text_attachment.PAGE.set((actor.owner_key, turn_thread, page))
                 try:
-                    await native({**scope, "headers": forwarded}, receive, send)
+                    await native({**scope, "headers": clean_headers}, receive_native_body, send)
                 finally:
                     text_attachment.PAGE.reset(binding)
                 return
-        elif pages:
-            await JSONResponse({"detail": "Invalid mounted text context."}, status_code=400)(scope, receive, send)
-            return
         await native({**scope, "headers": forwarded}, receive, send)
 
     return edge
@@ -156,14 +177,15 @@ class LearningCloudClient:
                             or thread.get("owner_key") != self.owner_key
                             or thread.get("permission_mode") != "readonly"):
                         raise CloudPilotUnavailable("候选会话归属未通过核验")
-                turn_headers = ({"X-CPA-Mounted-Text": text_attachment.encode_page(document_page)}
-                                if document_page else {})
-                response = http.post(f"/v1/threads/{thread_id}/turns", headers=turn_headers, json={
+                turn_body = {
                     "message": message,
                     "permission_mode": "readonly",
                     "idempotency_key": idempotency_key,
                     "budget": {"max_steps": 4, "max_tool_calls": 4, "max_subagent_depth": 0},
-                })
+                }
+                if document_page is not None:
+                    turn_body[text_attachment.BODY_FIELD] = text_attachment.validate_text(document_page)
+                response = http.post(f"/v1/threads/{thread_id}/turns", json=turn_body)
                 response.raise_for_status()
                 payload = response.json()
         except (httpx.HTTPError, ValueError) as error:

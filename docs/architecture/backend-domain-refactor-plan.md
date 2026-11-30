@@ -553,7 +553,7 @@ backend/agent_cloud_integration/
 ├── __main__.py [独立 Python 3.11 启动、私有绑定、MySQL 只读事务]
 ├── flask_ask.py [原认证下选择显式 Ask 引用、投影工具卡与结果]
 ├── transport.py [受信回环调用端及原生 Ask/事件回读的私有入口]
-├── text_attachment.py [原生只读工具；接收当前回合的一页脱敏文本，不保存附件]
+├── text_attachment.py [原生只读工具；分页读当前回合的脱敏文本快照，不保存附件]
 └── learning_sidecar.py [Python 3.11 组合原生 Profile、ToolRegistry 和 ToolContext.actor]
 backend/app/
 ├── api/agent.py [原 JSON/SSE Ask 入口接线，复用旧会话租约、授权、幂等和持久化]
@@ -603,7 +603,7 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 - **原有权威**：MySQL 中 `file_33f9ff6c7c884071a20077fce0ea9ba9` 的原字节 SHA-256 为 `57549b6f43e4b1b4566ef6721a77342030786a6841849f2bdd2b9ec4960703ad`；文件、chunk/excerpt/full_text、`session_resource` 挂载及 `session_6adf270eb3ba` 的两条消息均与同一账号对应。另一合成账号读文件、事件、会话均 403。候选正常监听，但没有原生 thread/turn/事件写入，也没有 Redis 原生回合绑定，证明这个同时带学习引用的请求未被候选接走。257 条路由逐条相同；合成账号、文件字节/侧车文件/挂载文件、测试记录和 Redis 会话已回收。
 - **附件替换门槛**：通用 Agent Cloud 原生拥有 `/v1/files/upload`、按 actor 的 `DocumentService` 和 turn `file_ids`；这不是现有 CPA `file_id`、MySQL `agent_file` 解析事件、`session_resource` 会话挂载或旧回访合同。当前私有边缘未开放文件上传。先评估在宿主复用旧的授权和分页读取、让候选通过受限制的只读工具消费同一挂载；不能直接迁原文件、复用另一个会话的 ID、双写权威或拿短 TXT 的成功推断 PDF/DOCX、OCR、上传重试、语音或超预算续读等效。
 
-**切片 C：单份短 TXT 的宿主接线**。仅对既有试点名单学生，在 Flask 和候选同时设置 `CPA_AGENT_CLOUD_TEXT_ATTACHMENTS=true`。选择原 UI 普通 Ask 中唯一显式附件、不带其他资料引用或语音；原上传与会话挂载先通过，宿主再核对账号、会话、`.txt`、`ready`、原文件不超过 3,072 字节且原解析的全文不超过 768 个字符。复用 `assert_document_access`、`read_window` 和平台脱敏。超限、读取不完整、混合引用、文件类型不符在候选请求前仍走旧路径，不把部分当全文；候选接收后的错误不自动重发给旧模型。
+**切片 C：单份短 TXT 的宿主接线（初版）**。仅对既有试点名单学生，在 Flask 和候选同时设置 `CPA_AGENT_CLOUD_TEXT_ATTACHMENTS=true`。选择原 UI 普通 Ask 中唯一显式附件、不带其他资料引用或语音；原上传与会话挂载先通过，宿主再核对账号、会话、`.txt`、`ready`、原文件不超过 3,072 字节且原解析的全文不超过 768 个字符（当前容量见下文分页切片）。复用 `assert_document_access`、`read_window` 和平台脱敏。超限、读取不完整、混合引用、文件类型不符在候选请求前仍走旧路径，不把部分当全文；候选接收后的错误不自动重发给旧模型。
 
 - **没有新增文件权威**：脱敏文本只在受认证的回环调用中交给专用只读 Profile；使用本仓原生 `ToolRegistry/ToolContext`（来源见上节），绑定 actor 和该原生 thread，工具无参数，不能选择别的文件或账号。Flask 为本轮开不复用的候选 thread，发送已核验文本，不迁移字节、不开放原生文件上传，不把文本载荷当作 UI 回执或系统指令。原生工具完成事件只带覆盖状态和脱敏文本摘要；模型答复仍正常保存，可能按用户要求引用脱敏内容。原资料、解析事件及挂载仍由宿主负责。
 - **真实 JSON UI 回放**：从原 Vue `2212a11` 的发送区上传新合成 TXT `file_a96454909beb4c68b761ea2599bb135b`，原文件事件连续为 `queued → ingesting → ready`。真实 Qwen 在 `trn_478e6b61805d4eac` 通过原生 `career_mounted_text` 抄出「云档文献-N7-ce84de45a」，旧会话刷新可读同一答复。SQLite 只生成一轮、11 个原生事件，回执摘要与原系统同一挂载的脱敏结果一致；合成邮箱仅在原字节中，未出现在解析投影及候选事件，候选文件目录没有该文件。另一个学生对文件/事件/会话均 403，对原生线程事件 404；同一已认证内部调用不带文本绑定时返回 400，未创建回合。257 条路由逐条相同；隔离 MySQL/Redis/SQLite 状态和四个文件已回收。
@@ -613,13 +613,18 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 
 - **真实撤销差分**：在隔离原 Vue 上传两份独立合成 TXT，使用相同原 SSE 调用和真实 Qwen，观察 SQLite 出现 `running` 后从同账号另一个已认证会话调用原 `/api/auth/change-password`。两次都改密 200、MySQL `auth_epoch + 1`，且改密返回时原生轮仍为 `running`。基线 `590b1f8b` 的 `trn_e922ca3df9e54447` 把完整答复交给旧连接并写入助手消息和 completed key。修复后的 `trn_931972486cdd4cf6` 内部依然能完成；旧连接只收到授权变更错误和 `[DONE]`，不含答复或成功事件，后续 `/me` 401。用新密码登录后本人历史 200、没有这轮助手答复，原幂等键 409 `IDEMPOTENCY_OUTCOME_UNKNOWN` 且无结果；同一文件和会话用新键发 JSON，真实候选 `trn_e9330b8dde9e4d22` 正常答复、可见并可重读。MySQL 分别保存该提交的 unknown/no response 和新授权回合的 completed，只后者写入助手消息。257 条路由逐条相同，三轮原生测试、两份文件/挂载、合成账号、Redis/MySQL 状态已清理。只实证短 TXT 的 SSE 改密重放与正常 JSON 发布；未以运行结果代替管理员停用、JSON 在途撤销或故障竞态综合验收。
 
+**切片 C：单份 TXT 的有界分页**。试点开关及 owner/session/完整解析条件不变。宿主用既有 `read_window` 和脱敏生成只读快照，当前上限 2,304 字符、原文件 9,216 字节。回环传输将有界快照放入私有 JSON；在交给原生 HTTP 处理前移除该字段，绑定当前 actor/thread，不放入请求头、模型指令、公共回执或候选文件库。启用进程需一起使用此私有协议版本。原生 `career_mounted_text` 从偏移 0 读，每页 768 字符，以 `next_offset` 续读，复用现有 Profile/ToolRegistry 与每轮 4 步/4 工具预算。宿主只接受同一摘要、正确长度和覆盖范围的工具回执，三页缺一则不对外发布所谓全文答复，明确提示已核验字符数及拆分/重附；未运行真实模型省略中间页的分支。超出上限回原链路，不假称已核验任意长文。
+
+- **三页实证**：原 Vue 真实上传 TXT `file_823b141b4a4d40c8b8b7c4d1ca2f06b3`（1,713 字符、5,035 字节），Qwen 在 `trn_bd5bd8a4cd534f44` 返回了分布在三页的三个不同代号，原按钮发送和页面回访可见。SQLite 保存 22 条原生事件：同一摘要的三个工具回执偏移 0、768、1,536，返回 768、768、177 字符，最后无下一页。MySQL 保留原文件/挂载和真实会话答复；另一学生读文件与历史均 403。没有复制原始文件，257 路由逐条相同。
+- **超限观察**：同会话随后显式上传 2,651 字符的新 TXT，原 `supervisor` 接单，无额外原生回合；旧运行时实际答出了前一份文件的代号，未答出这次新文件中的代号。已核对新文件确实携带目标代号、请求确实携带新文件 ID。只证明路由和原存储保留，尚不能证明超限回到旧运行时后的答案正确，也未确定该现象只发生在混合会话；先保留旧入口，不改全局附件策略。本轮两份文件、挂载及 MySQL/Redis/SQLite 合成数据已清理。
+
 **退役前未覆盖的实际消费者**：
 
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
 | 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；已切的只是上述显式引用，默认 Ask、历史预算和回退仍依赖旧运行时。 |
 | 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证启动前暂停、恢复和显式保存原计划；旧任务的运行中安全点、故障接管、followup 与候选执行尚未同等替换。不换队列、不导入 SQLite。 |
-| 媒体、语音、报告/规划/职业探索 | 原媒体仍负责上传、解析、挂载和回访；只有上述隔离候选可消费单份短 TXT 的脱敏文本。语音、OCR、完整媒体生命周期和报告/规划/职业探索仍经 `api/agent_media.py`、`job_runtime.py`、`career_exploration_analysis.py`、`career_exploration.py`、`student_workbench.py` 等；没有逐项同等替换，不能删除原模块。 |
+| 媒体、语音、报告/规划/职业探索 | 原媒体仍负责上传、解析、挂载和回访；只有上述隔离候选可消费单份有界 TXT。超预算文本的连续授权读取、语音、OCR、完整媒体生命周期和报告/规划/职业探索仍依赖原服务；没有逐项同等替换，不能删除原模块。 |
 
 **收尾和限度**：文中的页面及接口观察来自独立 Playwright MCP；独立 browser-use CLI 诊断仍无 daemon 和浏览器连接，不视作双工具验收通过。隔离进程、合成账号、MySQL 会话/任务/事件/检查点及 Redis 会话/任务结果已回收；最后一轮复用的 SQLite 已清掉该轮确切 thread、turn、事件、审计和全文索引。受文件清理限制，M8 专属 SQLite 子目录 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍在 `output/agent-cloud-m0-qa/m8-runtime`，Python 3.11 环境暂用于后续阶段。默认旧运行时未切换，不部署、不推送。
 

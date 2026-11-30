@@ -1,6 +1,6 @@
 # 当前工作入口（2026-10-23）
 
-**`feat/agent-cloud-os` 当前任务**：从[后端分域重构执行计划](architecture/backend-domain-refactor-plan.md)接续。M7 学习成长域迁移保留，Goal 已由用户清除，前述未验收范围不改。M8 是宿主接线与运行时评估：CPA 接线留在 `backend/agent_cloud_integration`，业务域只留原资料读取。原任务已实证暂停、同 run 恢复和显式保存；学习 Ask 和单份短 TXT 的原生读取、SSE/JSON 同键重读及 TXT 开关回退已回放。已修复运行中改密后旧连接仍发布候选答复的问题：不公开、不写助手历史或可重放结果，新登录新键可正常继续；未取消已发出的模型调用。混合引用、长文和 OCR 不迁移，不退役默认 Agent；独立 browser-use CLI 未验收。本分支仅以该计划记录交付和隔离验收状态，下列旧任务状态不作为运行基线。
+**`feat/agent-cloud-os` 当前任务**：从[后端分域重构执行计划](architecture/backend-domain-refactor-plan.md)接续。M7 学习成长域迁移保留，Goal 已由用户清除，前述未验收范围不改。M8 是宿主接线与运行时评估：CPA 接线留在 `backend/agent_cloud_integration`，业务域只留原资料读取。已回放原任务控制/保存、学习 Ask、短 TXT 的 SSE 同键及回退、进行中撤销的发布围栏。TXT 候选现于三页预算内读取同一脱敏快照，1,713 字符真实回放完毕；同会话超限文件回原运行时但答错对应文件，不能标作原链路等效。混合引用、超预算长文、语音和 OCR 不迁移，不退役默认 Agent；独立 browser-use CLI 未验收。本分支仅以该计划记录交付和隔离验收状态，下列旧任务状态不作为运行基线。
 
 2026-10-24 **生产 Agent runtime 已切到 `a9376fa18937876890ee8d9f27330f2ae9c91d58`，联网搜索失败关闭补丁仍仅在隔离候选树**：CPA API/worker 已按批准切换到受保护 `source-a9376fa`；API 仅监听 `127.0.0.1:5001`，本机 health、安全 CORS、Secure Cookie 与 worker 空闲/队列检查通过；Beat 保持旧 `source-5bfcf76`，未触碰。没有 Alembic 迁移，启动时五项既有表均已存在。另一个隔离分支对明确当前外部信息请求增加 provider 状态、真实工具结算与来源校验，并防止无来源时回退到模型记忆；其离线测试 `22 passed`，其中含 FakeLLM 对真实 ToolNode/ToolMessage 回注边界的测试；未联网验证，尚未提交/推送/部署。provider 凭据与当前公网可达性未在本轮确认。细节见 [Agent 业务资源 owner](guides/agent-business-resources.md) 的 2026-10-24 搜索边界段。
 

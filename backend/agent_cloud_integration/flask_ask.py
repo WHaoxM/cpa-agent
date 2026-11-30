@@ -79,7 +79,7 @@ def candidate_account_authority(client, *, settle=False):
 
 
 def prepared_text_page(*, file_id, student_id, session_id, prepared):
-    """Read only the original mounted, complete, explicitly attached TXT."""
+    """Take one frozen, complete snapshot of the originally mounted TXT."""
     from app.services.agent_runtime.media.document_access import assert_document_access, read_window
     from app.services.agent_runtime.media.file_store import get_agent_file_service
     from cpa_platform.redaction import redact_text
@@ -102,7 +102,10 @@ def prepared_text_page(*, file_id, student_id, session_id, prepared):
     if not window.complete or window.has_more or not 0 < window.total_chars <= text_attachment.MAX_CHARS:
         return None
     page = redact_text(window.text, max_len=None)
-    return page if page.strip() and len(page) <= text_attachment.MAX_CHARS else None
+    try:
+        return text_attachment.validate_text(page)
+    except ValueError:
+        return None
 
 
 def run_text_attachment_turn(client, *, message, session_id, context, page, admitted_key_sha256=None):
@@ -112,20 +115,36 @@ def run_text_attachment_turn(client, *, message, session_id, context, page, admi
         document_page=page,
     )
     source = text_attachment.digest(page)
-    has_receipt = any(
-        isinstance(call, dict) and call.get("tool") == text_attachment.TOOL
-        and call.get("ok") is True and not call.get("truncated")
-        and isinstance(call.get("ui_view"), dict)
-        and call["ui_view"].get("complete") is True and call["ui_view"].get("sha256") == source
-        for call in native.get("tool_calls") or []
-    )
-    completed = native.get("status") == "completed" and has_receipt and bool(native.get("reply"))
+    total = len(page)
+    expected = {
+        offset: text_attachment.page_coverage(total, offset)
+        for offset in range(0, total, text_attachment.PAGE_CHARS)
+    }
+    witnessed = set()
+    for call in native.get("tool_calls") or []:
+        if (not isinstance(call, dict) or call.get("tool") != text_attachment.TOOL
+                or call.get("ok") is not True or call.get("truncated")):
+            continue
+        view = call.get("ui_view")
+        if not isinstance(view, dict) or view.get("sha256") != source or view.get("status") != "read":
+            continue
+        coverage = view.get("coverage")
+        offset = coverage.get("offset") if isinstance(coverage, dict) else None
+        if type(offset) is int and coverage == expected.get(offset):
+            witnessed.add(offset)
+    delivered = sum(expected[offset]["returned"] for offset in witnessed)
+    complete_read = witnessed == expected.keys()
+    completed = native.get("status") == "completed" and complete_read and bool(native.get("reply"))
+    retry = (f"本轮只核验到附件脱敏文本的 {delivered}/{total} 个字符，不能按全文回答。"
+             "请把文件拆成更短的段落后重新附上，或重新发起读取。"
+             if not complete_read else "已读取附件，但本轮答复没有完成。请重新附上文件重试。")
     public = project_turn({
         "session_id": session_id, "turn_id": native["turn_id"],
         "engine": "agent_cloud_attachment", "interaction_mode": "ask",
         "turn_status": "completed" if completed else "partial",
-        "reply": native["reply"] if completed else "没有核验到本轮附件的完整读取结果，请重新附上文件重试。",
-        "tool_calls": [{"tool_name": text_attachment.TOOL, "status": "done" if has_receipt else "unavailable"}],
+        "reply": native["reply"] if completed else retry,
+        "tool_calls": [{"tool_name": text_attachment.TOOL,
+                        "status": "done" if complete_read else "partial" if witnessed else "unavailable"}],
     }).to_dict()
     # An attachment is scoped to one native call; never reuse its thread for
     # another document or the normal learning context.
