@@ -1,0 +1,104 @@
+# Authoritative seed role family taxonomy.
+roles:
+  - role_id: role_backend
+    canonical_name: 后端开发工程师
+    category: engineering
+    aliases:
+      - "后端"
+      - "后端开发"
+      - "服务端"
+      - "后台开发"
+      - "backend"
+      - "back-end"
+      - "server engineer"
+      - "software engineer"
+      - "golang"
+      - "java开发"
+  - role_id: role_ai_engineer
+    canonical_name: AI / 大模型应用工程师
+    category: ai
+    aliases:
+      - "大模型"
+      - "大模型开发"
+      - "大模型应用"
+      - "大模型后端"
+      - "ai engineer"
+      - "ai工程师"
+      - "agent"
+      - "llm"
+      - "aigc"
+      - "applied ai"
+      - "mlops"
+      - "ai应用"
+  - role_id: role_algorithm
+    canonical_name: 算法工程师
+    category: ai
+    aliases:
+      - "算法"
+      - "机器学习"
+      - "research engineer"
+      - "research scientist"
+      - "machine learning"
+      - "ml engineer"
+      - "nlp"
+      - "推荐算法"
+      - "多模态"
+  - role_id: role_frontend
+    canonical_name: 前端开发工程师
+    category: engineering
+    aliases:
+      - "前端"
+      - "前端开发"
+      - "frontend"
+      - "front-end"
+      - "web前端"
+      - "全栈"
+      - "full stack"
+      - "fullstack"
+  - role_id: role_data
+    canonical_name: 数据分析 / 数据工程师
+    category: data
+    aliases:
+      - "数据分析"
+      - "数据工程"
+      - "大数据"
+      - "data analyst"
+      - "data engineer"
+      - "data scientist"
+      - "bi"
+  - role_id: role_infra
+    canonical_name: 基础设施 / 运维 / SRE
+    category: infrastructure
+    aliases:
+      - "sre"
+      - "devops"
+      - "基础设施"
+      - "云原生"
+      - "运维"
+      - "platform engineer"
+      - "infrastructure"
+  - role_id: role_product
+    canonical_name: 产品经理
+    category: product
+    aliases:
+      - "产品经理"
+      - "ai产品"
+      - "product manager"
+      - "pm"
+
+career_paths:
+  - from_role: role_backend
+    to_role: role_ai_engineer
+    relation: TRANSFER
+  - from_role: role_backend
+    to_role: role_infra
+    relation: TRANSFER
+  - from_role: role_algorithm
+    to_role: role_ai_engineer
+    relation: TRANSFER
+  - from_role: role_data
+    to_role: role_algorithm
+    relation: TRANSFER
+  - from_role: role_frontend
+    to_role: role_ai_engineer
+    relation: TRANSFER

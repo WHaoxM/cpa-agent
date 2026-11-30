@@ -1,0 +1,23 @@
+# Optional external collector sidecars for domains/intel-pipeline.
+# Start with: docker compose -f docker-compose.intel.yml up -d
+# Then set RSSHUB_BASE_URL=http://127.0.0.1:1200 and TRENDRADAR_MCP_URL=http://127.0.0.1:3333/mcp in .env.
+
+services:
+  rsshub:
+    image: diygod/rsshub:latest
+    container_name: cpa-intel-rsshub
+    restart: unless-stopped
+    ports:
+      - "1200:1200"
+    environment:
+      NODE_ENV: production
+      CACHE_TYPE: memory
+
+  trendradar-mcp:
+    image: wantcat/trendradar-mcp:latest
+    container_name: cpa-intel-trendradar-mcp
+    restart: unless-stopped
+    ports:
+      - "3333:3333"
+    environment:
+      TZ: Asia/Shanghai

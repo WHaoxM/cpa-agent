@@ -1,0 +1,103 @@
+# Declarative data source registry for domains/intel-pipeline.
+# Zero-key sources run out of the box; optional sources activate automatically when their env var is configured.
+
+jobs:
+  tencent:
+    enabled: true
+    requires_env: []
+    keywords:
+      - "后端"
+      - "大模型"
+      - "前端"
+      - "数据分析"
+      - "算法"
+    page_size: 10
+    max_pages: 1
+
+  ashby:
+    enabled: true
+    requires_env: []
+    boards:
+      - openai
+      - cursor
+      - perplexity
+      - vercel
+    limit_per_board: 15
+
+  greenhouse:
+    enabled: true
+    requires_env: []
+    boards:
+      - anthropic
+      - stripe
+    limit_per_board: 15
+
+  remotive:
+    enabled: true
+    requires_env: []
+    categories:
+      - software-dev
+      - data
+    limit: 20
+
+projects:
+  github:
+    enabled: true
+    requires_env: []
+    optional_env: ["GITHUB_TOKEN"]
+    queries:
+      - "langgraph agent tutorial stars:>200"
+      - "fastapi production template stars:>300"
+      - "llm rag evaluation stars:>200"
+      - "vue3 typescript admin stars:>500"
+    per_query_limit: 8
+
+sentiment:
+  rss:
+    enabled: true
+    requires_env: []
+    feeds:
+      - name: v2ex_jobs
+        url: "https://www.v2ex.com/feed/tab/jobs.xml"
+        default_region: "national"
+      - name: v2ex_tech
+        url: "https://www.v2ex.com/feed/tab/tech.xml"
+        default_region: "national"
+      - name: hn_front
+        url: "https://hnrss.org/frontpage"
+        default_region: "global"
+      - name: ruanyifeng
+        url: "https://www.ruanyifeng.com/blog/atom.xml"
+        default_region: "national"
+    limit_per_feed: 12
+
+  rsshub:
+    enabled: true
+    requires_env: ["RSSHUB_BASE_URL"]
+    routes:
+      - name: juejin_backend
+        path: "/juejin/category/backend"
+        default_region: "national"
+      - name: juejin_ai
+        path: "/juejin/category/ai"
+        default_region: "national"
+    limit_per_feed: 10
+
+  trendradar:
+    enabled: true
+    requires_env: ["TRENDRADAR_MCP_URL"]
+    topics:
+      - "AI 大模型 招聘"
+      - "程序员 就业 薪资"
+      - "秋招 春招"
+
+taxonomy:
+  esco:
+    enabled: true
+    requires_env: []
+    seed_queries:
+      - "python"
+      - "machine learning"
+      - "sql"
+      - "kubernetes"
+    limit_per_query: 5
