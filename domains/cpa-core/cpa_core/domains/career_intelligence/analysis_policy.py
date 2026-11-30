@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from .exploration import _public_model_text, encoded, strict, validate_steps, validate_review
 from .positioning import (
     CONTENT_VERSION, POSITIONING_INSTRUCTION, check_plain_interpretation,
-    positioning_output_constraints, validate_positioning,
+    positioning_output_constraints, positioning_output_schema, validate_positioning,
 )
 from .prompts import read_prompt
 
@@ -60,7 +60,7 @@ def answered_repair_format(bank):
     Reuse the actual positioning schema and recognizer. No answer text,
     evidence, numeric bound, token cap or further correction is fabricated.
     """
-    from .positioning import answered_duplicate_check_question,positioning_output_schema,reading_question_options
+    from .positioning import answered_duplicate_check_question, reading_question_options
     answered=answered_duplicate_check_question(bank)
     if not answered and not reading_question_options(bank):return None
     positioning=positioning_output_schema(bank)

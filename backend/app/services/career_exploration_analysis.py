@@ -363,11 +363,11 @@ def run_analysis_step(*, mysql, run_id, sid, repository, claim_token, invoke, pa
             {'student_message': row['message'],
              'positioning_evidence': model_context.get('positioning_evidence',bank), 'roles':context['roles'],
              'coverage':'与首轮相同的已读本人及方向原文依据；不重复画像解释、历史助手答复和资料包装；未截断原文。'})
-        stage_format = None
-        if not plan and not row['round_id']:
-            stage_format = answered_repair_format(bank) or exploration_repair_format(
-                repair_evidence['positioning_evidence'], context['roles'])
         try:
+            stage_format = None
+            if not plan and not row['round_id']:
+                stage_format = answered_repair_format(bank) or exploration_repair_format(
+                    repair_evidence['positioning_evidence'], context['roles'])
             projected = model_json(
                 analysis_instruction(bank, native_schema=bool(stage_format)) +
                 '\n上次候选没有通过校验。不要复制或修补候选句子，只从给定原文重新组织简短结果，不补推断的个人行动。'
