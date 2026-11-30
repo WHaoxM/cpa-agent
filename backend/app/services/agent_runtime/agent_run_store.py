@@ -2880,12 +2880,12 @@ class AgentRunRepository:
                 contract = self._task_contract_for_row(conn, run)
                 view["task_contract"] = task_contract_to_record(contract) if contract else None
                 view["saved_artifacts"] = self._saved_artifacts_for_row(conn, run)
-                version = int(run["current_plan_version"] or 0)
-                view["current_plan"] = (
-                    self._plan_view(conn, run_id=run_id, plan_version=version)
-                    if version else None
-                )
+                view["current_plan"] = self._current_plan_view(conn, run)
                 return view
+
+    def _current_plan_view(self, conn, run: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+        version = int(run["current_plan_version"] or 0)
+        return self._plan_view(conn, run_id=run["run_id"], plan_version=version) if version else None
 
     def get_input_snapshot_for_owner(self, run_id: str, *, student_id: str) -> Dict[str, Any]:
         """Read the durable input only for the owner, separately from status/event views."""
@@ -3137,12 +3137,19 @@ class AgentRunRepository:
                     "payload": _decode_json(row["payload_json"], expected_type=dict, field="event payload"),
                     "occurred_at": _iso(row["occurred_at"]),
                 } for row in page]
+                has_more = len(rows) > limit
+                view = self._run_view(run)
+                # A live consumer can first see the completed version in this page.
+                # Include the owner-scoped plan once caught up, so its read-only
+                # preview and explicit save controls use the same persisted digest.
+                if events and not has_more and run["status"] == "completed":
+                    view["current_plan"] = self._current_plan_view(conn, run)
                 return {
-                    "run": self._run_view(run),
+                    "run": view,
                     "events": events,
                     "cursor": events[-1]["event_seq"] if events else after_seq,
                     "latest_seq": latest,
-                    "has_more": len(rows) > limit,
+                    "has_more": has_more,
                 }
 
     def append_tool_call_event(
