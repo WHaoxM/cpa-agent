@@ -26,6 +26,10 @@ class CloudPilotUnavailable(RuntimeError):
     """Do not silently fall back or replay a posted candidate turn."""
 
 
+class CloudPilotAuthorizationChanged(PermissionError):
+    """The admitted account generation can no longer publish a candidate turn."""
+
+
 def _require_token(token: str) -> None:
     if not _SECRET.fullmatch(token):
         raise ValueError("候选服务凭证格式无效")
@@ -113,13 +117,16 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
 class LearningCloudClient:
     """Construct new host-owned headers; browser headers are never forwarded."""
 
-    def __init__(self, origin: str, token: str, scope: RequestScope, *, attachment_id: str | None = None):
+    def __init__(self, origin: str, token: str, scope: RequestScope, *,
+                 auth_epoch: int, attachment_id: str | None = None):
         _require_token(token)
         loopback_port(origin)
         if (scope.principal.source != "account" or scope.principal_id != scope.student_id
-                or not _OWNER.fullmatch(scope.student_id)):
+                or not _OWNER.fullmatch(scope.student_id) or type(auth_epoch) is not int):
             raise PermissionError("候选服务需要已核验的学生账号")
         self.origin = origin.rstrip("/")
+        self.student_id = scope.student_id
+        self.auth_epoch = auth_epoch
         self.owner_key = f"{TENANT}:{scope.student_id}"
         self.headers = {"Authorization": "Bearer " + token, "X-CPA-Student-Id": scope.student_id}
         self.attachment_id = attachment_id

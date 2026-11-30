@@ -1,5 +1,6 @@
 """Flask host wiring for one explicitly scoped Ask resource."""
 
+from contextlib import contextmanager
 import os
 from pathlib import PurePath
 import uuid
@@ -12,7 +13,9 @@ from cpa_core.career_resources.learning_records import LEARNING_PROGRESS_URI
 from app.services.agent_runtime.egress_pipeline import project_turn
 
 from . import text_attachment
-from .transport import CloudPilotUnavailable, LearningCloudClient, THREAD_CONTEXT_KEY, TOOL
+from .transport import (
+    CloudPilotAuthorizationChanged, CloudPilotUnavailable, LearningCloudClient, THREAD_CONTEXT_KEY, TOOL,
+)
 
 
 def client_for_selected_turn(*, scope, message, content_parts, interaction_mode, plan_mode,
@@ -46,9 +49,33 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
     try:
         return LearningCloudClient(os.environ.get("CPA_AGENT_CLOUD_LEARNING_ORIGIN", ""),
                                    os.environ.get("CPA_AGENT_CLOUD_LEARNING_TOKEN", ""), scope,
+                                   auth_epoch=current_user.row.get("auth_epoch"),
                                    attachment_id=selected_attachment)
     except (ValueError, PermissionError) as error:
         raise CloudPilotUnavailable("候选服务尚未完成本地配置") from error
+
+
+@contextmanager
+def candidate_account_authority(client, *, settle=False):
+    """Re-check the admitted generation; serialize only publication with revocation."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+    from app.services.db import get_mysql_client
+
+    query = "SELECT id,role,status,auth_epoch FROM user_account WHERE id=:sid"
+    if settle:
+        # Matches the account-row gate used by the existing password change.
+        # Do not take this lock across any file, remote model or tool call.
+        query += " FOR UPDATE"
+    with get_mysql_client().engine.begin() as conn:
+        try:
+            account = conn.execute(text(query), {"sid": client.student_id}).mappings().one_or_none()
+        except SQLAlchemyError as error:
+            raise CloudPilotUnavailable("暂时无法核验候选回合的账号授权") from error
+        if (account is None or account["id"] != client.student_id or account["role"] != "student"
+                or account["status"] != "active" or account["auth_epoch"] != client.auth_epoch):
+            raise CloudPilotAuthorizationChanged("账号授权已变化，请重新登录。")
+        yield
 
 
 def prepared_text_page(*, file_id, student_id, session_id, prepared):

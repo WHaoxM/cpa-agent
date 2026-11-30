@@ -9,12 +9,15 @@ Agent 引擎切换:
 - mode=demo: 演示占位回复
 """
 
+from contextlib import nullcontext
 import json
 import uuid
 import threading
 import traceback
 from flask import request, jsonify, Response
-from agent_cloud_integration.transport import CloudPilotUnavailable, THREAD_CONTEXT_KEY
+from agent_cloud_integration.transport import (
+    CloudPilotAuthorizationChanged, CloudPilotUnavailable, THREAD_CONTEXT_KEY,
+)
 from ..services.resume_diagnostic_report import ResumeReportStale
 
 from . import agent_bp
@@ -606,11 +609,15 @@ def _run_recorded_supervisor_turn(
             if attachment_page is None:
                 candidate = None  # Outside the short-TXT slice; no candidate call was made.
         if candidate is not None:
-            from agent_cloud_integration.flask_ask import run_learning_turn, run_text_attachment_turn
+            from agent_cloud_integration.flask_ask import (
+                candidate_account_authority, run_learning_turn, run_text_attachment_turn,
+            )
 
             state = session_mgr.get_session(session_id)
             if not state or state.student_id != student_id:
                 raise LookupError("会话不存在或无访问权限")
+            with candidate_account_authority(candidate):
+                pass  # Check again just before transferring data to the private process.
             execute = run_text_attachment_turn if attachment_page is not None else run_learning_turn
             inputs = {"page": attachment_page} if attachment_page is not None else {"prepared": prepared}
             data_dict, _result = execute(
@@ -640,26 +647,30 @@ def _run_recorded_supervisor_turn(
             orch = data_dict.get("orchestration") or {}
             orch["mount_errors"] = prepared["mount_errors"]
             data_dict["orchestration"] = orch
-        _bind_turn_artifacts(data_dict, student_id=student_id, session_id=session_id)
-        session_mgr.add_message(
-            session_id=session_id,
-            role="assistant",
-            content=data_dict["reply"],
-            metadata=_assistant_message_metadata(data_dict, engine=engine),
-            **({
-                "require_authoritative": True,
-                "context_update": _result.get("_next_session_context")
-                    if isinstance(_result, dict) else None,
-            } if require_authoritative_session else {}),
-        )
-        if turn_lease is not None:
-            turn_lease.assert_held()
-        if idempotency_claim is not None:
-            idempotency_ledger.complete(
-                idempotency_claim,
-                response={"success": True, "data": data_dict},
-                http_status=200,
+        publication = candidate_account_authority(candidate, settle=True) if candidate is not None else nullcontext()
+        with publication:
+            if candidate is not None and turn_lease is not None:
+                turn_lease.assert_held()
+            _bind_turn_artifacts(data_dict, student_id=student_id, session_id=session_id)
+            session_mgr.add_message(
+                session_id=session_id,
+                role="assistant",
+                content=data_dict["reply"],
+                metadata=_assistant_message_metadata(data_dict, engine=engine),
+                **({
+                    "require_authoritative": True,
+                    "context_update": _result.get("_next_session_context")
+                        if isinstance(_result, dict) else None,
+                } if require_authoritative_session else {}),
             )
+            if turn_lease is not None:
+                turn_lease.assert_held()
+            if idempotency_claim is not None:
+                idempotency_ledger.complete(
+                    idempotency_claim,
+                    response={"success": True, "data": data_dict},
+                    http_status=200,
+                )
         return data_dict
 
 
@@ -843,6 +854,9 @@ def chat():
         )
         return jsonify({"success": True, "data": data_dict})
 
+    except CloudPilotAuthorizationChanged as error:
+        return jsonify({"success": False, "code": "AGENT_CLOUD_AUTHORIZATION_CHANGED",
+                        "error": str(error)}), 401
     except CloudPilotUnavailable as error:
         return jsonify({"success": False, "code": "AGENT_CLOUD_LEARNING_UNAVAILABLE",
                         "error": str(error)}), 503
@@ -1089,6 +1103,11 @@ def chat_stream():
                 for event in supervisor_turn.get("events") or []:
                     sse_data = json.dumps(event, ensure_ascii=False)
                     yield f"id: {event.get('event_id')}\nevent: {event.get('type')}\ndata: {sse_data}\n\n"
+            except CloudPilotAuthorizationChanged as error:
+                error_data = {"type": "error", "code": "AGENT_CLOUD_AUTHORIZATION_CHANGED",
+                              "content": str(error)}
+                yield f"data: {json.dumps(error_data, ensure_ascii=False)}\n\n"
+
             except CloudPilotUnavailable as error:
                 error_data = {"type": "error", "code": "AGENT_CLOUD_LEARNING_UNAVAILABLE",
                               "content": str(error)}
