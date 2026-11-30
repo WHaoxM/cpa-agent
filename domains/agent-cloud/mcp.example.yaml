@@ -1,0 +1,38 @@
+# Declarative MCP server configuration example for domains/agent-cloud
+# Usage:
+#   CLI:  .venv/bin/python -m edge.cli --mcp-config ./mcp.example.yaml
+#   HTTP: AGENT_CLOUD_MCP_CONFIG=./mcp.example.yaml .venv/bin/uvicorn edge.http_api:create_app_from_env --factory --port 8010
+#   Or hot-mount at runtime via: POST /v1/mcp/servers
+
+servers:
+  # 1. Built-in demo stdio MCP server (works immediately out of the box with no external installs)
+  - name: demo_calc
+    transport: stdio
+    command: ".venv/bin/python"
+    args: ["tests/fake_mcp_server.py"]
+    risk_level: read_only          # read_only | mutating | external
+    tool_loading: eager            # eager | on-demand (keeps heavy schemas out of prompt until load_tools)
+    expose_resources: true
+    startup_timeout_seconds: 15
+    tool_call_timeout_seconds: 30
+    fail_on_startup_error: false
+
+  # 2. Example: External stdio MCP server (uncomment after installing npx / setting token)
+  # - name: github
+  #   transport: stdio
+  #   command: npx
+  #   args: ["-y", "@modelcontextprotocol/server-github"]
+  #   env:
+  #     GITHUB_PERSONAL_ACCESS_TOKEN: "${GITHUB_TOKEN}"
+  #   risk_level: external
+  #   tool_loading: on-demand
+  #   expose_resources: true
+
+  # 3. Example: Remote Streamable HTTP MCP server
+  # - name: remote_kb
+  #   transport: streamable-http
+  #   url: "http://127.0.0.1:9000/mcp"
+  #   headers:
+  #     Authorization: "Bearer ${MCP_REMOTE_TOKEN}"
+  #   risk_level: read_only
+  #   tool_loading: on-demand

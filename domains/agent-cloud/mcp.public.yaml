@@ -1,0 +1,97 @@
+# Ready-to-try public zero-API-key MCP server pack for domains/agent-cloud
+#
+# Quick start:
+#   CLI:  .venv/bin/python -m edge.cli --mcp-config ./mcp.public.yaml
+#   HTTP: AGENT_CLOUD_ALLOW_DEV_ACTOR=true AGENT_CLOUD_MCP_CONFIG=./mcp.public.yaml \
+#         .venv/bin/uvicorn edge.http_api:create_app_from_env --factory --host 127.0.0.1 --port 8010
+#
+# All servers below set `fail_on_startup_error: false`, so if your network is offline or `uvx` is
+# not installed locally, the remaining servers and agent-cloud still start cleanly.
+
+servers:
+  # 1. DeepWiki (Cognition) — Free public remote MCP for exploring any public GitHub repo's architecture & wiki
+  #    Tools: mcp__deepwiki__read_wiki_structure, mcp__deepwiki__read_wiki_contents, mcp__deepwiki__ask_wiki_question
+  - name: deepwiki
+    transport: streamable-http
+    url: "https://mcp.deepwiki.com/mcp"
+    risk_level: read_only
+    tool_loading: eager
+    expose_resources: false
+    startup_timeout_seconds: 20
+    tool_call_timeout_seconds: 60
+    fail_on_startup_error: false
+
+  # 2. Context7 (Upstash) — Free public remote MCP for up-to-date library & framework docs
+  #    Tools: mcp__context7__resolve-library-id, mcp__context7__query-docs
+  - name: context7
+    transport: streamable-http
+    url: "https://mcp.context7.com/mcp"
+    risk_level: read_only
+    tool_loading: eager
+    expose_resources: false
+    startup_timeout_seconds: 20
+    tool_call_timeout_seconds: 45
+    fail_on_startup_error: false
+
+  # 3. GitMCP — Free public remote MCP for GitHub repo docs & code search (demonstrates `on-demand` lazy tool loading)
+  #    Initially exposes only `mcp__gitmcp__load_tools` to save prompt tokens until the model asks to load it.
+  - name: gitmcp
+    transport: streamable-http
+    url: "https://gitmcp.io/docs"
+    risk_level: read_only
+    tool_loading: on-demand
+    expose_resources: false
+    startup_timeout_seconds: 20
+    tool_call_timeout_seconds: 45
+    fail_on_startup_error: false
+
+  # 4. Official MCP Time Reference Server (requires `uvx`; zero API key)
+  #    Tools: mcp__time__get_current_time, mcp__time__convert_time, mcp__time__get_time_ago
+  - name: time
+    transport: stdio
+    command: uvx
+    args: ["mcp-server-time"]
+    risk_level: read_only
+    tool_loading: eager
+    expose_resources: false
+    startup_timeout_seconds: 30
+    tool_call_timeout_seconds: 20
+    fail_on_startup_error: false
+
+  # 5. Official MCP Fetch Reference Server (requires `uvx`; fetches web pages as paginated Markdown with SSRF protection)
+  #    Tools: mcp__fetch__fetch
+  - name: fetch
+    transport: stdio
+    command: uvx
+    args: ["mcp-server-fetch"]
+    risk_level: read_only
+    tool_loading: eager
+    expose_resources: false
+    startup_timeout_seconds: 30
+    tool_call_timeout_seconds: 30
+    fail_on_startup_error: false
+
+  # --- Optional extra public servers (uncomment to enable) ---
+  # 6. Official MCP Sequential Thinking (requires `npx`; zero API key)
+  # - name: thinking
+  #   transport: stdio
+  #   command: npx
+  #   args: ["-y", "@modelcontextprotocol/server-sequential-thinking"]
+  #   risk_level: read_only
+  #   tool_loading: eager
+  #   expose_resources: false
+  #   startup_timeout_seconds: 30
+  #   fail_on_startup_error: false
+  #
+  # 7. Official GitHub MCP (requires `npx` and GITHUB_TOKEN env var)
+  # - name: github
+  #   transport: stdio
+  #   command: npx
+  #   args: ["-y", "@modelcontextprotocol/server-github"]
+  #   env:
+  #     GITHUB_PERSONAL_ACCESS_TOKEN: "${GITHUB_TOKEN}"
+  #   risk_level: external
+  #   tool_loading: on-demand
+  #   expose_resources: false
+  #   startup_timeout_seconds: 30
+  #   fail_on_startup_error: false

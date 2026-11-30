@@ -116,3 +116,7 @@ cleaning_data/jd_data.json
 # 仅忽略根目录；docs/frontend/cpa-xingtu/ 契约文档必须纳入版本控制
 /cpa-xingtu/
 /vue-kecheng/
+
+# ── agent-cloud 运行态数据与试用沙箱 (禁止污染源码目录) ──
+.agent_cloud_data/
+sandbox_demo/
