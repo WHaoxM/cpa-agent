@@ -16,7 +16,7 @@ from contracts.metrics import (
     SkillFrequency,
     SkillGraphView,
 )
-from contracts.source import RawDocument, SourceSpec, SourceType
+from contracts.source import CollectionTarget, RawDocument, SourceSpec, SourceType
 from contracts.taxonomy import (
     EntityType,
     NormalizationResult,
@@ -30,6 +30,7 @@ __all__ = [
     "SourceType",
     "SourceSpec",
     "RawDocument",
+    "CollectionTarget",
     "EntityType",
     "TaxonomyNode",
     "TaxonomyCandidate",

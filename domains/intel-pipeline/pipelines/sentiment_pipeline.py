@@ -43,12 +43,17 @@ class SentimentPipeline:
 
         tr_cfg = cfg.get("trendradar") or {}
         if tr_cfg.get("enabled", True):
-            res = await TrendRadarCollector(self.rt.config).collect(topics=tr_cfg.get("topics"))
+            topic_plan = self.rt.planner.plan_sentiment_topics(
+                max_topics=int(tr_cfg.get("max_topics_per_run", 5))
+            )
+            res = await TrendRadarCollector(self.rt.config).collect(topics=topic_plan.queries)
             if res.skipped:
                 summary.skipped_sources.append(f"{res.source_name}: {res.skip_reason}")
             else:
                 docs.extend(res.documents)
                 summary.errors.extend(res.errors)
+                if topic_plan.consumed_target_ids:
+                    self.rt.targets.mark_fulfilled(topic_plan.consumed_target_ids)
 
         return self.process_documents(docs, summary=summary)
 

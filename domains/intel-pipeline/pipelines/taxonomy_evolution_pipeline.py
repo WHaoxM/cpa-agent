@@ -18,8 +18,11 @@ class TaxonomyEvolutionPipeline:
     async def sync_esco(self) -> PipelineRunSummary:
         summary = PipelineRunSummary(pipeline_name="taxonomy_esco_sync")
         cfg = (self.rt.load_sources_yaml().get("taxonomy") or {}).get("esco") or {}
+        plan = self.rt.planner.plan_esco_queries(
+            max_queries=int(cfg.get("max_queries_per_run", 5))
+        )
         res = await EscoTaxonomyCollector(self.rt.config).collect(
-            queries=cfg.get("seed_queries"),
+            queries=plan.queries,
             limit_per_query=int(cfg.get("limit_per_query", 5)),
         )
         summary.collected_docs = len(res.documents)

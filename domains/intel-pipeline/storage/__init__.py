@@ -4,6 +4,7 @@ from storage.bronze_store import BronzeStore
 from storage.database import IntelDatabase
 from storage.gold_store import GoldStore, PublicGraphStore
 from storage.silver_store import SilverStore
+from storage.target_store import TargetStore
 from storage.taxonomy_store import TaxonomyStore
 
 __all__ = [
@@ -13,4 +14,5 @@ __all__ = [
     "SilverStore",
     "GoldStore",
     "PublicGraphStore",
+    "TargetStore",
 ]

@@ -24,13 +24,18 @@ class JobIntelPipeline:
 
         if "tencent" in enabled and (cfg.get("tencent") or {}).get("enabled", True):
             t_cfg = cfg.get("tencent") or {}
+            gap_plan = self.rt.planner.plan_job_gap_keywords(
+                limit=int(t_cfg.get("max_gap_queries", 3))
+            )
             res = await TencentCareersCollector(self.rt.config).collect(
-                keywords=t_cfg.get("keywords"),
-                page_size=int(t_cfg.get("page_size", 10)),
-                max_pages=int(t_cfg.get("max_pages", 1)),
+                keywords=gap_plan.queries,
+                page_size=int(t_cfg.get("page_size", 20)),
+                full_sweep_pages=int(t_cfg.get("full_sweep_pages", 2)),
             )
             docs.extend(res.documents)
             summary.errors.extend(res.errors)
+            if gap_plan.consumed_target_ids:
+                self.rt.targets.mark_fulfilled(gap_plan.consumed_target_ids)
 
         if "ashby" in enabled and (cfg.get("ashby") or {}).get("enabled", True):
             a_cfg = cfg.get("ashby") or {}

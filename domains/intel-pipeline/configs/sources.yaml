@@ -1,18 +1,18 @@
-# Declarative data source registry for domains/intel-pipeline.
-# Zero-key sources run out of the box; optional sources activate automatically when their env var is configured.
+# Declarative data source & budget configuration for domains/intel-pipeline.
+# Pure channel/transport/quota config — zero hardcoded business keywords.
+# Dynamic queries are generated at runtime by processors/query_planner.py from:
+#   1. Data-gap feedback queue (intel_collection_targets)
+#   2. Authoritative taxonomy (std_role_families, std_skills)
+#   3. Rising new-term candidates (taxonomy_candidates)
 
 jobs:
   tencent:
     enabled: true
     requires_env: []
-    keywords:
-      - "后端"
-      - "大模型"
-      - "前端"
-      - "数据分析"
-      - "算法"
-    page_size: 10
-    max_pages: 1
+    mode: full_sweep_plus_gaps   # broad pagination without keyword + targeted gap fill
+    page_size: 20
+    full_sweep_pages: 2
+    max_gap_queries: 3
 
   ashby:
     enabled: true
@@ -22,7 +22,7 @@ jobs:
       - cursor
       - perplexity
       - vercel
-    limit_per_board: 15
+    limit_per_board: 20
 
   greenhouse:
     enabled: true
@@ -30,7 +30,7 @@ jobs:
     boards:
       - anthropic
       - stripe
-    limit_per_board: 15
+    limit_per_board: 20
 
   remotive:
     enabled: true
@@ -45,11 +45,8 @@ projects:
     enabled: true
     requires_env: []
     optional_env: ["GITHUB_TOKEN"]
-    queries:
-      - "langgraph agent tutorial stars:>200"
-      - "fastapi production template stars:>300"
-      - "llm rag evaluation stars:>200"
-      - "vue3 typescript admin stars:>500"
+    query_strategy: gaps_taxonomy_candidates
+    max_queries_per_run: 5
     per_query_limit: 8
 
 sentiment:
@@ -86,18 +83,13 @@ sentiment:
   trendradar:
     enabled: true
     requires_env: ["TRENDRADAR_MCP_URL"]
-    topics:
-      - "AI 大模型 招聘"
-      - "程序员 就业 薪资"
-      - "秋招 春招"
+    query_strategy: gaps_taxonomy_candidates
+    max_topics_per_run: 5
 
 taxonomy:
   esco:
     enabled: true
     requires_env: []
-    seed_queries:
-      - "python"
-      - "machine learning"
-      - "sql"
-      - "kubernetes"
+    query_strategy: taxonomy_and_candidates
+    max_queries_per_run: 5
     limit_per_query: 5

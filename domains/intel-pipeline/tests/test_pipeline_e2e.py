@@ -221,3 +221,27 @@ async def test_live_search_honestly_reports_not_configured_without_key(runtime: 
     assert res.status == "not_configured"
     assert "BOCHA_API_KEY" in res.required_env
     assert res.backfilled_docs == 0
+
+
+def test_dynamic_query_planner_and_data_gap_feedback_loop(runtime: IntelRuntime) -> None:
+    # 1. Querying a sparse/missing region+role automatically records data-gap targets
+    brief = runtime.get_market_brief(region="成都", role="算法工程师", window_days=30)
+    assert brief.metrics is None
+    assert runtime.targets.pending_count() >= 2
+
+    # 2. QueryPlanner prioritizes those exact gaps for jobs & sentiment without hardcoded YAML keywords
+    job_plan = runtime.planner.plan_job_gap_keywords(limit=3)
+    assert "算法工程师" in job_plan.queries
+    assert len(job_plan.consumed_target_ids) == 1
+
+    sent_plan = runtime.planner.plan_sentiment_topics(max_topics=3)
+    assert any("成都" in t and "算法工程师" in t for t in sent_plan.queries)
+
+    # 3. GitHub project planner dynamically derives queries from authoritative taxonomy
+    gh_plan = runtime.planner.plan_github_project_queries(max_queries=4)
+    assert len(gh_plan.queries) == 4
+
+    # 4. Fulfilling consumed targets clears them from pending queue
+    runtime.targets.mark_fulfilled(job_plan.consumed_target_ids)
+    assert not any(t.target_type == "job" for t in runtime.targets.list_pending())
+

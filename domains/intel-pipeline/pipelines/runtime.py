@@ -15,11 +15,13 @@ from processors.fact_extractor import FactExtractor
 from processors.gold_aggregator import GoldAggregator
 from processors.graph_projector import GraphProjector
 from processors.normalizer import TaxonomyNormalizer
+from processors.query_planner import QueryPlanner
 from processors.taxonomy_curator import TaxonomyCurator
 from storage.bronze_store import BronzeStore
 from storage.database import IntelDatabase
 from storage.gold_store import GoldStore, PublicGraphStore
 from storage.silver_store import SilverStore
+from storage.target_store import TargetStore
 from storage.taxonomy_store import TaxonomyStore
 
 
@@ -32,6 +34,7 @@ class IntelRuntime:
         self.silver = SilverStore(self.db)
         self.gold = GoldStore(self.db)
         self.graph = PublicGraphStore(self.db, self.config)
+        self.targets = TargetStore(self.db)
 
         # Ensure baseline seeds are always available
         if not self.taxonomy.list_entities():
@@ -43,6 +46,7 @@ class IntelRuntime:
         self.deduplicator = FactDeduplicator()
         self.aggregator = GoldAggregator(self.silver, self.gold, self.taxonomy)
         self.projector = GraphProjector(self.silver, self.graph, self.taxonomy)
+        self.planner = QueryPlanner(self.taxonomy, self.targets)
         self.web_search = WebSearchCollector(self.config)
 
     def load_sources_yaml(self) -> dict[str, Any]:
@@ -57,6 +61,7 @@ class IntelRuntime:
         region: str = "全国",
         role: str = "后端开发工程师",
         window_days: int = 30,
+        record_gap_if_sparse: bool = True,
     ) -> IntelBrief:
         reg_node = self.normalizer.normalize_region(region)
         role_node = self.normalizer.normalize_role(role)
@@ -67,6 +72,22 @@ class IntelRuntime:
             role_family_id=role_node.entity_id,
             window_days=win,
         )
+        # Demand-driven data-gap feedback: if this exact region+role slice is missing or sparse,
+        # enqueue dynamic collection targets so the next worker run prioritizes filling it.
+        if record_gap_if_sparse and (metrics is None or metrics.sample_count < 5):
+            self.targets.record_target(
+                target_type="job",
+                query_term=role_node.canonical_name,
+                region_hint=reg_node.canonical_name,
+                reason="data_gap",
+            )
+            self.targets.record_target(
+                target_type="sentiment",
+                query_term=role_node.canonical_name,
+                region_hint=reg_node.canonical_name,
+                reason="data_gap",
+            )
+
         if metrics is None and reg_node.entity_id != "reg_national":
             metrics = self.gold.get_latest_metrics(
                 region_id="reg_national",
@@ -88,7 +109,7 @@ class IntelRuntime:
         note = (
             f"Gold snapshot {metrics.snapshot_date} ({metrics.window_days}d window, n={metrics.sample_count})"
             if metrics
-            else "No Gold snapshot yet for this slice; run `intel-cli run-jobs` or backfill data."
+            else "No Gold snapshot yet for this slice (data-gap queued for next collection cycle)."
         )
         return IntelBrief(
             region_id=reg_node.entity_id,
@@ -142,6 +163,7 @@ class IntelRuntime:
                 "regions": len(self.taxonomy.list_entities(EntityType.REGION)),
                 "pending_candidates": len(self.taxonomy.list_candidates(status="pending", limit=200)),
             },
+            "pending_collection_targets": self.targets.pending_count(),
             "bronze_documents": self.bronze.count(),
             "silver_counts": self.silver.counts(),
             "gold_snapshots_30d": len(self.gold.list_latest_metrics(window_days=30, limit=200)),

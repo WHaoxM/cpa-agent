@@ -169,6 +169,20 @@ CREATE TABLE IF NOT EXISTS intel_public_graph_edges (
 
 CREATE INDEX IF NOT EXISTS idx_graph_source ON intel_public_graph_edges(source_id, subgraph);
 CREATE INDEX IF NOT EXISTS idx_graph_target ON intel_public_graph_edges(target_id, subgraph);
+
+CREATE TABLE IF NOT EXISTS intel_collection_targets (
+    target_id TEXT PRIMARY KEY,
+    target_type TEXT NOT NULL,
+    query_term TEXT NOT NULL,
+    region_hint TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT 'data_gap',
+    priority INTEGER NOT NULL DEFAULT 1,
+    hit_count INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'pending',
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_targets_type_status ON intel_collection_targets(target_type, status, priority DESC);
 """
 
 

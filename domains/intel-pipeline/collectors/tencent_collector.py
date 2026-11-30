@@ -22,31 +22,39 @@ class TencentCareersCollector:
         self,
         *,
         keywords: list[str] | None = None,
-        page_size: int = 10,
+        page_size: int = 20,
+        full_sweep_pages: int = 2,
         max_pages: int = 1,
     ) -> CollectorResult:
         result = CollectorResult(source_name=self.source_name)
-        kws = keywords or ["后端", "大模型", "前端"]
         seen_ids: set[str] = set()
 
+        # Build query plan: broad full-sweep (empty keyword) + optional dynamic gap keywords
+        plan: list[tuple[str, int]] = []
+        if full_sweep_pages > 0:
+            plan.append(("", full_sweep_pages))
+        for kw in keywords or []:
+            clean_kw = kw.strip()
+            if clean_kw:
+                plan.append((clean_kw, max_pages))
+
         async with build_http_client(self.config) as client:
-            for kw in kws:
-                for page in range(1, max_pages + 1):
+            for kw, pages in plan:
+                for page in range(1, pages + 1):
+                    params: dict[str, Any] = {
+                        "pageIndex": page,
+                        "pageSize": page_size,
+                        "language": "zh-cn",
+                        "area": "cn",
+                    }
+                    if kw:
+                        params["keyword"] = kw
                     try:
-                        resp = await client.get(
-                            _TENCENT_API,
-                            params={
-                                "pageIndex": page,
-                                "pageSize": page_size,
-                                "language": "zh-cn",
-                                "area": "cn",
-                                "keyword": kw,
-                            },
-                        )
+                        resp = await client.get(_TENCENT_API, params=params)
                         resp.raise_for_status()
                         payload = resp.json()
                     except Exception as exc:
-                        result.errors.append(f"tencent kw={kw} page={page}: {exc}")
+                        result.errors.append(f"tencent kw={kw or 'ALL'} page={page}: {exc}")
                         continue
 
                     posts = ((payload.get("Data") or {}).get("Posts")) or []

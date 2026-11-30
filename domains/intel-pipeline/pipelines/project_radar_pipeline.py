@@ -17,11 +17,16 @@ class ProjectRadarPipeline:
     async def run(self) -> PipelineRunSummary:
         summary = PipelineRunSummary(pipeline_name="project_radar")
         cfg = (self.rt.load_sources_yaml().get("projects") or {}).get("github") or {}
+        plan = self.rt.planner.plan_github_project_queries(
+            max_queries=int(cfg.get("max_queries_per_run", 5))
+        )
         res = await GitHubProjectsCollector(self.rt.config).collect(
-            queries=cfg.get("queries"),
+            queries=plan.queries,
             per_query_limit=int(cfg.get("per_query_limit", 8)),
         )
         summary.errors.extend(res.errors)
+        if plan.consumed_target_ids:
+            self.rt.targets.mark_fulfilled(plan.consumed_target_ids)
         return self.process_documents(res.documents, summary=summary)
 
     def process_documents(
