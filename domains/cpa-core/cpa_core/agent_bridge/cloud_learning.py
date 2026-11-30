@@ -8,9 +8,7 @@ import asyncio
 import json
 
 from .learning_records import LEARNING_PROGRESS_URI, read_learning_progress
-
-_TOOL_NAME = "career_learning_progress"
-_PROFILE = "cpa_learning_progress"
+from .cloud_transport import APP_ID as _PROFILE, TOOL as _TOOL_NAME
 
 
 def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir):
@@ -51,6 +49,8 @@ def install_learning_progress_tool(registry, *, mysql, tenant_id: str) -> None:
         coverage = payload.get("coverage")
         if coverage is not None:
             safe_view["coverage"] = coverage
+        if source:
+            safe_view["source"] = source
         more = isinstance(coverage, dict) and coverage.get("has_more") is True
         return ToolExecutionResult(
             call_id="", tool_name=_TOOL_NAME, ok=ok,

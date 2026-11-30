@@ -14,6 +14,7 @@ import uuid
 import threading
 import traceback
 from flask import request, jsonify, Response
+from cpa_core.agent_bridge.cloud_transport import CloudPilotUnavailable, THREAD_CONTEXT_KEY
 from ..services.resume_diagnostic_report import ResumeReportStale
 
 from . import agent_bp
@@ -330,6 +331,7 @@ def _run_supervisor(
     history = session_mgr.get_history_for_agent(session_id, max_messages=16)
     summary = session_mgr.get_conversation_summary(session_id)
     session_ctx = dict(session.context) if session and isinstance(session.context, dict) else {}
+    session_ctx.pop(THREAD_CONTEXT_KEY, None)  # Transport binding is not prompt context.
     # Server-derived Ask continuity projections. Never accept owner/session
     # scope or these capability flags from the request body/session context.
     student_id = session.student_id
@@ -527,18 +529,31 @@ def _run_recorded_supervisor_turn(
     plan_mode, confirmed_constraints, interaction_mode, attachment_ids,
     content_parts, voice_turn_id, use_memory, engine,
     idempotency_ledger=None, idempotency_claim=None,
-    expected_session_incarnation=None,
+    expected_session_incarnation=None, scope=None,
 ):
     """Serialize admission, STM, execution and settlement for one session."""
+    candidate = None
+    if scope is not None and engine == "supervisor":
+        from ..services.agent_runtime.learning_cloud_pilot import client_for_selected_turn
+
+        candidate = client_for_selected_turn(
+            scope=scope, message=message, content_parts=content_parts,
+            interaction_mode=interaction_mode, plan_mode=plan_mode,
+            confirmed_constraints=confirmed_constraints, attachment_ids=attachment_ids,
+            voice_turn_id=voice_turn_id, use_memory=use_memory,
+        )
     coordinator = get_session_coordinator()
     with coordinator.lock(session_id) as turn_lease:
+        if candidate is not None and not (turn_lease and turn_lease.require_authoritative_session):
+            raise SessionCoordinationUnavailable("候选回合需要强制 Redis 会话租约")
         # An explicit durable admission must never settle against a
         # best-effort session projection, even when the deployment-wide
         # coordinator mode is the development ``redis_preferred`` mode.
         # Keyed requests therefore opt into authoritative Redis reads/writes
         # and fail closed if that state surface is unavailable.
         require_authoritative_session = bool(
-            idempotency_claim is not None
+            candidate is not None
+            or idempotency_claim is not None
             or (turn_lease and turn_lease.require_authoritative_session)
         )
         # _resolve_session may have run before another turn settled. Read the
@@ -584,18 +599,29 @@ def _run_recorded_supervisor_turn(
             require_authoritative=require_authoritative_session,
             session_context=getattr(session, "context", None),
         )
-        data_dict, _result = _run_supervisor(
-            message, session_id, session, session_mgr,
-            plan_mode=plan_mode,
-            confirmed_constraints=confirmed_constraints,
-            interaction_mode=interaction_mode,
-            attachment_ids=attachment_ids,
-            content_parts=content_parts,
-            voice_turn_id=None if prepared.get("voice_deduped") else voice_turn_id,
-            use_memory=use_memory,
-            prepared_turn=prepared,
-            defer_context_update=require_authoritative_session,
-        )
+        if candidate is not None:
+            from ..services.agent_runtime.learning_cloud_pilot import run_learning_turn
+
+            state = session_mgr.get_session(session_id)
+            if not state or state.student_id != student_id:
+                raise LookupError("会话不存在或无访问权限")
+            data_dict, _result = run_learning_turn(
+                candidate, message=message, session_id=session_id, context=state.context, prepared=prepared,
+            )
+            engine = "agent_cloud_learning"
+        else:
+            data_dict, _result = _run_supervisor(
+                message, session_id, session, session_mgr,
+                plan_mode=plan_mode,
+                confirmed_constraints=confirmed_constraints,
+                interaction_mode=interaction_mode,
+                attachment_ids=attachment_ids,
+                content_parts=content_parts,
+                voice_turn_id=None if prepared.get("voice_deduped") else voice_turn_id,
+                use_memory=use_memory,
+                prepared_turn=prepared,
+                defer_context_update=require_authoritative_session,
+            )
         # If a Redis watchdog lost ownership during an LLM/tool call, never
         # settle an assistant message under a lease another worker may hold.
         if turn_lease is not None:
@@ -751,6 +777,7 @@ def chat():
                     voice_turn_id=voice_turn_id,
                     use_memory=use_memory,
                     engine="supervisor",
+                    scope=scope,
                     idempotency_ledger=ledger,
                     idempotency_claim=claim,
                     expected_session_incarnation=getattr(
@@ -801,6 +828,9 @@ def chat():
         )
         return jsonify({"success": True, "data": data_dict})
 
+    except CloudPilotUnavailable as error:
+        return jsonify({"success": False, "code": "AGENT_CLOUD_LEARNING_UNAVAILABLE",
+                        "error": str(error)}), 503
     except ResumeReportStale:
         return jsonify({"success": False, "code": "RESOURCE_VERSION_CONFLICT",
                         "error": "引用报告与当前已确认简历版本不一致，请从资料页面引用当前版本或重新生成报告。",

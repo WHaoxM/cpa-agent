@@ -532,7 +532,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   Vue[原星途 Agent] --> Flask[原认证、路由及统一对外契约]
-  Flask --> Edge[候选可信进程间接线]
+  Flask --> Edge[显式选定的本机可信候选接线]
   Edge --> Runtime[AgentCloudRuntime / 既有原生能力]
   Runtime --> Bridge[actor-aware 职业资料桥接]
   Flask --> Old[兼容期原入口和在途任务]
@@ -547,11 +547,14 @@ domains/cpa-core/cpa_core/agent_bridge/
 ├── resources.py     [首批迁入原业务资料目录/分派，保持调用方身份和失败语义]
 ├── learning_records.py [复用原本人学习进度读接口、章节来源、版本和分页]
 ├── cloud_learning.py   [用原生 AgentProfile、ToolRegistry 和 ToolContext.actor 接入第一项只读能力]
-├── 后续接线         [待证：复用公开 Profile、ToolContext 或已有安全 MCP 传输]
+├── cloud_transport.py  [可信回环私有入口与 Flask 调用端，复用原生 HTTP/事件回读]
 └── 业务技能/上下文   [只按已存在且可验收的真实能力增量接入]
-backend/app/services/agent_runtime/
-├── resource_catalog.py [修改为 Flask 业务读取接线，保留旧导入和所有源读取器]
-└── personal_resources.py、tool_egress.py [委托同一学习记录读取器与脱敏规则]
+backend/app/
+├── api/agent.py [原 JSON Ask 入口接线，复用旧会话租约、授权和持久化]
+└── services/agent_runtime/
+    ├── learning_cloud_pilot.py [只接指定学生明确引用的学习进度；映射真实工具卡]
+    ├── resource_catalog.py [Flask 业务读取接线，保留旧导入和所有源读取器]
+    └── personal_resources.py、tool_egress.py [委托同一学习记录读取器与脱敏规则]
 packages/python/cpa_platform/redaction.py [原文本脱敏规则原样下移，供两套进程共用]
 domains/agent-cloud/   [运行时、事件、工具注册、治理先复用，不在首批改内核]
 ```
@@ -564,7 +567,11 @@ domains/agent-cloud/   [运行时、事件、工具注册、治理先复用，�
 
 **切片 B 已有证据**：原 Flask strict 会话通过 CSRF、真实账号登录及 `/api/auth/me` 确认两个独立合成学生；实际 `POST /api/learning/learning/progress` 只写本人。本机独立 Python 3.11 环境按仓内依赖范围安装 MCP 2.3.0，并复用 `AgentCloudRuntime.create`、原生 Profile 与工具注册；工具从 `ToolContext.actor` 取当前账号，拒绝在模型参数传 owner。候选只接本人学习进度，Flask 原消费者同用 `learning_records.py`，保留课程/章节来源、版本、分页与原脱敏。实际 Qwen `qwen-plus` 调用工具获得 `recorded`，回答了此次合成章节标记「北窗-27」。原生 `run_turn_stream` 产生 37 个事件（包含工具开始/完成、消息增量、回合完成）；重开 SQLite 读取同一 `thr_6413d106bd7c4b31` / `trn_4035b5c8a0d14c6f`，核对 ID/顺序、完成状态和回复，另一个真实认证账号读不到 thread 或 turn。MySQL 确认本人进度记录 `2`、课程 `m8_learning_fixture_mx3katb3` 的章节 `3`、进度 100、完成标记 1；旧读取也返回 `course_and_chapter_found`。候选结果不是之前业务记录或假模型。257 条冻结路由及摘要再次一致。
 
-**切片 B 未完成**：本次由隔离驱动把经真实 `/api/auth/me` 核验的 Principal 映射给原生 SDK，验证的不是 AI 助手页面、Flask 到候选的持续可信传输、HTTP SSE 或退役兼容。原生持久工具事件含已脱敏的状态和覆盖，但没有把工具内部 `source_refs` 投影出来；页面接入前应使用现有可见字段，仅映射可证明的出处，不从文案补造。隔离 Flask 已停，两个合成账号真实登出并验证 401，专属 MySQL 行已回收；宿主拒删本轮唯一 SQLite 文件，仍只留在 `output/agent-cloud-m0-qa/m8-runtime/native-learning-slice/agent_cloud.db`。Python 3.11 环境保留供本阶段接线；不触既有运行环境。
+**切片 B：可信 Flask 接线和真实 UI**。仅在本机隔离部署按服务端选定已认证学生启用：配置 `CPA_AGENT_CLOUD_LEARNING_STUDENT`、`CPA_AGENT_CLOUD_LEARNING_ORIGIN`（`http://127.0.0.1:<port>`）、`CPA_AGENT_CLOUD_LEARNING_TOKEN`（32 字节随机值编码，不复用模型凭证）、`CPA_SESSION_TURN_LOCK_MODE=redis_required`。候选基于已存在的原生 HTTP edge，仅绑定 `127.0.0.1`，不信反向代理转发头；候选的先验只读资料入口见 `create_learning_progress_runtime` 与 `create_private_cloud_edge`。原 JSON Ask 明确引用一个本人学习进度，才在原 Flask owner/会话租约/资料核验后呼叫候选；其他账号、Ask 未引用该资料、聊天 SSE、任务模式或附件仍走原入口，未设置名单时关闭候选。运行时从服务端身份派生 actor，模型与浏览器均不能指定 owner；不得拿公共反向代理直接接候选 edge。跨进程失败不双发、不偷偷退到旧引擎。旧会话严格保存候选 thread 绑定，不公开、不入提示词。工具卡取真实完成事件及安全的来源/覆盖；遗漏数据页或版本不一致为 partial，而非把流畅回复算作核验完成。
+
+- **可重放 UI**：原 Vue `2212a11` + 本机隔离 Flask + Python 3.11 Agent Cloud。登录专属合成学生，从 `/app/student/learning?course_id=<测试课程>` 的原 UI 标记「松柏-42」一次，进度接口 200，MySQL 对应章 `4` 唯一记录进度 100。用现有深链接 `/app/student/ai-assistant?interaction_mode=ask&resource_uri=career%3A%2F%2Fme%2Flearning-progress` 打开原页面并引用后提交。真实 Qwen 返回该章，原 UI 看到回复及 `career_learning_progress` 工具卡；刷新原会话历史仍为同一回合。重启 Flask 后按同一 session 重开页面、重新引用再问一次，得到同一个候选线程里的新回合，刷新仍能读回两个回合。
+- **权威与权限**：MySQL 的 `session_ac41c2031031` 对应两个助手回复 `trn_d85884fd2f6e4dea`、`trn_be3e5c1a1cb848f9`；SQLite 同一 `thr_4366a408740b4e4b` 持有两个 completed 回合。第一次通过受信的原生事件读取重放 30 条原生记录，两个工具完成，明细覆盖 1/1 且来源版本匹配，未将原会话 JSON 工具卡伪装成 SSE。另一真实浏览器账号既看不到会话，直读原会话/进度亦为 403，自身进度空；私有原生端无服务凭证 401、可信上游代表另一个主体读取同一 thread/events 为 404。257 条冻结路由逐条一致。
+- **尚未完成**：本轮由独立 Playwright MCP 完成真实浏览器验收，未运行独立 browser-use CLI（没有可供 CLI 连接的专属调试端口，之前启动受宿主限制）。现有站点的默认旧运行时、公开流式和其他 Agent 能力未切换。隔离服务皆已停，账号、事务数据和两个 Redis 会话已回收；受宿主文件清理限制，M8 两个专属 SQLite 子目录 `native-learning-slice`、`native-learning-browser` 及临时构建仍在 `output/agent-cloud-m0-qa/m8-runtime`，Python 3.11 环境暂用于后续阶段。未改日常环境，无部署或推送。
 
 ---
 
