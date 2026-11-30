@@ -25,3 +25,7 @@ Date: 2026-10-09
 ## Implementation note（2026-10-09）
 
 代码新增只由离线审核种子发布的独立 `PublicSkill` 标签；公共技能模板、推荐与学习路径不再回退历史混存 `Skill`，未发布时明确 unavailable。此为上述决策的一个安全子集实现，不意味着岗位关系、个人图或历史数据已迁移。本机 Neo4j 当前连接拒绝，尚未执行真实发布和跨用户隔离验收；操作与验证见 `docs/runbooks/public-skill-partition.md`。
+
+## 实现补记（2026-11-30）
+
+分域 M4 把公共技能、个人投影、岗位能力及课程投影、混合检索移入 `cpa_core.domains.knowledge_graph`，由 Flask 宿主保留授权入口并注入现有存储与候选目录。真实隔离 Neo4j 已验证固定公开查询不会返回个人混标节点，真实课程图谱和混合召回可重读课程关系；这不代表日常库已发布公共种子，也不代替个人 Agent 工具或向量通道的验收。参见[分域计划中的 M4](../architecture/backend-domain-refactor-plan.md#m4--知识图谱域已交付)。

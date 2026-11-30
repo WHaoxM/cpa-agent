@@ -228,7 +228,7 @@ backend/
 | **M2** | **`identity`** | 登录鉴权、用户表/Profile API 与 Service | 257 条路由一致，独立真实登录、本人读写重读、CSRF 拒绝和登出见上文 |
 | **M3** | **`document_intelligence`** | 文档解析、简历结构及证据、文档专属词典与冻结 schema | 真实上传、Celery、同一 owner 候选及刷新重读，不把解析完成冒充准确 |
 | **M4** | **`knowledge_graph`** | Neo4j 公共/个人分区、岗位技能课程投影、混合检索 | 真实隔离图和数据库、页面与刷新重读；混合各来源分别记录 |
-| **M5** | **`career_intelligence`** | 地域市场舆情分析、行业职业岗位分析、岗位探索 API/Service 与对应 Prompt 资产 | 对应探索类接口 + 单元测试绿灯 |
+| **M5** | **`career_intelligence`** | 地域市场舆情分析、行业职业岗位分析、岗位探索 API/Service 与对应 Prompt 资产 | 真实职业探索入口、来源状态与结果刷新重读 |
 | **M6** | **`career_navigation`** | 职途导航核心（结构化职业报告、成长路径规划、AI 面试指导、陪伴/实战项目）+ 对应 Prompt/问卷资产 | 报告生成/读取/权限隔离测试绿灯 |
 | **M7** | **`learning_growth`** | 能力自评、技能提升学习资源、成果/心仪岗位存档 | 成长与成果类接口 + 单元测试绿灯 |
 
@@ -283,9 +283,15 @@ backend/
 - **边界与复用**：沿用 `resume_agent_team` 的实际 Document → Structure → Entity → Evidence，不构建新的 Agent/Harness 通用设施。锁定 DeepSeek Harness `ce7073d512` 的原生文件工具处理的是 workspace 读取，本域负责星途候选简历加工和确认前证据；不接管该原生工具。遵照既有适配与版本锁，复用 [MinerU 输出契约](https://github.com/opendatalab/MinerU/blob/master/docs/en/reference/output_files.md)、[PyMuPDF 文本接口](https://pymupdf.readthedocs.io/en/latest/recipes-text.html) 和现有 Mammoth/python-docx，不升级、不替换解析逻辑。领域只纳入专属词典 `skill_extractor_lexicon`、`llm_skill_aux`、`entity_patterns` 和三份抽取 schema；图谱种子、岗位词典、跨域隐私词典及角色资产保持原位。
 - **实施边界**：解析和专属资产先迁到无宿主反向依赖的包，再迁入结构化、实体提及和证据；实体链接服务及配置仍由宿主注入。只用真实隔离 QA 和合成资料，不擅自确认或生成后续画像。
 
-#### M4 · 知识图谱域（当前 Goal）
+#### M4 · 知识图谱域（已交付）
 
 基线 `7926982f`。真实浏览器入口为课程体系图谱 `/app/student/course-system?role=…`，HTTP 模式只读 `/api/learning/course-system-graph`，不能用静态演示图。辅助检查使用同一真实登录会话的公共技能端点及 `/api/match/hybrid-candidates`；后者仍返回检索分，不改匹配分。旧 Flask 路由与账号/owner 解析不迁，角色课程实体继续由原 MySQL 源提供，岗位发布与对向量源的重新验证仍由原宿主注入。
+
+**完成证据**（实现 `8fd39b5e`）：冻结 257 条 Flask 路由与基线完全一致，迁入的课程图种子与原 Git blob 字节一致。隔离 MySQL `0023` 核对 1 条合成职业、2 条技能、1 条课程；原投影入口以 `mysql_projection` 写入隔离 Neo4j Community 5.18.0。Neo4j 回读确认 `M4 Synthetic SQL -[:COVERS]-> M4 Synthetic Course: Data Validation`，关系为 `recommended`。
+
+- **真实页面 `passed`**：用 browser-use CLI 0.1.13 在独立 Chrome 确认匿名跳登录，再用 Playwright MCP 独立会话验收 `cpa-xingtu@2212a11:5194 → 8fd39b5e:5109`。登录后，课程体系图谱显示合成岗位标题；点击「显示节点名称」看到两个合成技能，点击 SQL 节点后详情显示同名技能及推荐课程。刷新发出新的图谱 GET，重新点击复现同一课程。HTTP 结果与 MySQL/Neo4j 的技能、岗位和课程关系一致。
+- **公开边界与混合召回 `passed`**：同一真实浏览器会话请求固定公开邻居端点，只得到一条带 `repo:public-skills:v1` 的 `PREREQUISITE`；实际在 Neo4j 中存在、带同一标记的 `PublicSkill:PersonalSkill` 混标对照未出现在结果中。带同源登录会话与 CSRF 的真实混合请求，返回 `candidate_kind=role`、`match_eligible=false`、`job_portrait_id=null`，未把职业推荐冒充发布岗位。MySQL 关键词和 Neo4j 图通道均为 `complete`，graph hop 回读同一课程；向量未配置，本次返回 `unavailable`，整体 `partial` 并提示重试，未声称向量召回通过。个人图投影与本人 Agent 工具的正向流程未回放。
+- **收尾**：页面正常退出后返回登录页且本人身份请求 `401`。已回收本阶段专用浏览器、MySQL 合成账号及 4 条图谱输入、隔离 API 与 Neo4j 进程、数据库、配置和下载包；回读确认 M0 QA 基线账号仍在，保留 QA MySQL/Redis 和前端供后续阶段。未动日常数据、未构建或发布镜像。
 
 ```mermaid
 flowchart LR
@@ -358,4 +364,4 @@ domains/<domain_name>/
 
 ## 本机拉取与日常开发建议
 
-按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。M0–M3 已交付；M4 复用当前隔离环境和冻结路由证据，不将文档提及结果冒充图谱检索验收。
+按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。M0–M4 已交付，下一阶段是 M5 职业情报域。
