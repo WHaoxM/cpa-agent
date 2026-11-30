@@ -20,7 +20,7 @@ from sqlalchemy import text
 from cpa_core.domains.career_intelligence import analysis_policy, exploration, positioning
 from cpa_core.domains.career_intelligence.analysis_policy import (
     INSTRUCTION, analysis_instruction, analysis_validation_feedback, answered_repair_format,
-    discussion_history_turn, exploration_repair_format,
+    complete_positioning_envelope, discussion_history_turn, exploration_repair_format,
 )
 from cpa_core.domains.career_intelligence.prompts import prompt_asset_hashes
 
@@ -382,6 +382,8 @@ def run_analysis_step(*, mysql, run_id, sid, repository, claim_token, invoke, pa
             _log_analysis_rejection(run_id, 'corrective_call', projection_error)
             raise
         try:
+            if stage_format is not None:
+                projected = complete_positioning_envelope(projected)
             result = validate_analysis(projected, context['roles'], allow_proposal=not plan, positioning_evidence=bank, require_grounding=True)
         except (ValueError, TypeError) as invalid_correction:
             _log_analysis_rejection(run_id, 'corrective_validation', invalid_correction)

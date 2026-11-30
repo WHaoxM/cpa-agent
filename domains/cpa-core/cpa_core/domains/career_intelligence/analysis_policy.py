@@ -130,6 +130,43 @@ def exploration_repair_format(bank, roles):
     }}
 
 
+def complete_positioning_envelope(value):
+    """Restore only absent presentation slots and IDs implied by actual anchors.
+
+    Some compatible endpoints omit empty keys even with a response schema.
+    This does not produce a positioning, accept extra keys, invent anchors,
+    or override any explicitly supplied value. The ordinary validator still
+    checks the full result against the owner's original, unprojected bank.
+    """
+    if not isinstance(value, dict) or not isinstance(value.get('positioning'), dict):
+        return value
+    result = dict(value)
+    for field, empty in (
+        ('reply', ''), ('question', None), ('comparisons', []), ('proposal', None), ('review', None),
+    ):
+        result.setdefault(field, empty)
+
+    def complete_point(point):
+        if not isinstance(point, dict) or 'evidence_ids' in point:
+            return point
+        anchors = point.get('anchors')
+        if not isinstance(anchors, list) or not anchors or not all(
+            isinstance(anchor, dict) and isinstance(anchor.get('evidence_id'), str) for anchor in anchors
+        ):
+            return point
+        return {**point, 'evidence_ids': list(dict.fromkeys(a['evidence_id'] for a in anchors))}
+
+    positioning = dict(result['positioning'])
+    for name in ('connections', 'uncertainties'):
+        values = positioning.get(name, [])
+        if isinstance(values, list):
+            positioning[name] = [complete_point(point) for point in values]
+    if 'next_action' in positioning:
+        positioning['next_action'] = complete_point(positioning['next_action'])
+    result['positioning'] = positioning
+    return result
+
+
 def analysis_validation_feedback(error):
     """Field-level feedback from the actual validator, never a looser schema.
 
@@ -166,7 +203,8 @@ def validate_analysis(value, roles, *, allow_proposal=True, positioning_evidence
     fields = {'reply', 'question', 'comparisons', 'proposal', 'review'}
     _require_shape(value, fields | {'positioning'}, '顶层')
     if set(value) - {'positioning'} != fields:
-        raise ValueError('分析尚未形成完整结构，请保留输入后重试')
+        missing = ', '.join(sorted(fields - set(value)))
+        raise ValueError(f'分析缺少字段：{missing}。请保留输入后重试')
     # Personal reading has one canonical body below. Do not force a second,
     # unused narrative just to satisfy the legacy wrapper's nonempty string.
     reply='' if value['reply']=='' and value.get('positioning') is not None else guard(value['reply'],2400)
