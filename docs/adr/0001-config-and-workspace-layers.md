@@ -57,7 +57,7 @@ CPA-Agent 后端将业务参数、Prompt、运营数据从 Python 硬编码中�
 **阶段二（完成 2026-06-18，已校准）**：dictionaries / integrations / schemas 迁移完成；workspace seeds+branding 完成 loader 与示例，但未接入真实业务运行面：
   - `config/defaults/dictionaries/` — skill_lexicon/entity_patterns/pii_patterns 词表 → YAML；`DictionaryLoader`；正则保留代码（ADR-0001: 算法/安全逻辑不做 YAML 化）
   - `config/defaults/integrations/` — LLM presets / embedding / agent 配置 → YAML；`IntegrationLoader`；密钥留 .env
-  - `config/schemas/` — extraction schemas → JSON；`SchemaLoader`；冻结契约 `_meta.frozen=true`
+  - `config/schemas/`（初始布局）— extraction schemas → JSON；`SchemaLoader`；冻结契约 `_meta.frozen=true`。M3 将其原样移至 `cpa_core/domains/document_intelligence/assets/schemas/`，旧 `config.schema_loader` 入口仍兼容；专属抽取词典归入同域 `assets/dictionaries/`，共享词典不随迁。
   - `workspace/{id}/seeds/` — 追加运营数据 loader（skills/jobs）；暂不作为冷启动/知识库导入主线
   - `workspace/{id}/branding/` — 报告品牌 loader（logo/style/accent_color）；暂不作为报告生成主线
   - `config/__init__.py` 统一导出所有 loader

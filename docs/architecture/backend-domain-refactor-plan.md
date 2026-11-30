@@ -232,9 +232,15 @@ backend/
 | **M6** | **`career_navigation`** | 职途导航核心（结构化职业报告、成长路径规划、AI 面试指导、陪伴/实战项目）+ 对应 Prompt/问卷资产 | 报告生成/读取/权限隔离测试绿灯 |
 | **M7** | **`learning_growth`** | 能力自评、技能提升学习资源、成果/心仪岗位存档 | 成长与成果类接口 + 单元测试绿灯 |
 
-#### M3 · 文档智能域（当前 Goal）
+#### M3 · 文档智能域（已交付）
 
 基线 `7790dd0a`。实际入口是职途导航 → `POST /api/profile/student/upload?async=1` → `pipeline_resume_dispatch` → `cpa.pipeline.resume`。`/api/pipeline/ext/parse/upload/resume` 是另一条入口，不能代替职途导航主旅程验收。保留 Flask 路由及 owner 检查、任务 outbox/lease/trace、确认和画像写入原位；只迁入文档算法、输入保存机制、候选结构和来源证据、专属加载器与资产。
+
+**完成证据**（实现 `c4533990`）：离线真实 Flask 工厂生成的 257 条路由与原 TSV 完全一致。L0 与 DOCX 旧入口指向同一实现；被迁入的三份 YAML 和三份冻结 JSON 与原 Git blob 字节一致，跨域字典未迁移。宿主注入原提示词/规则、模型与链接函数，未更改已有解析算法、权限或任务契约。实际本地版本：PyMuPDF 1.24.14、Mammoth 1.12.0、python-docx 1.2.0、MinerU 3.0.7；这次只验收数字文本 PDF，不代替 OCR、扫描件或其他格式的验收。
+
+- **真实浏览器 `passed`**：专用 browser-use CLI 匿名探索后串行 Playwright MCP，`cpa-xingtu@2212a11:5194 → c4533990:5109`。真实职途导航文件控件一次上传两页合成 PDF，`202` 返回 `task_18e8e881c35c`；页面可见合成学校、专业、项目与「已取得 2 / 2 页的文字证据」。刷新实际 GET 同一候选 `200`、无额外 POST，原文对照仍可读两页标记。
+- **真实 worker 与持久结果 `passed`**：`cpa.pipeline.resume[cpa-resume-task_18e8e881c35c]` 实际执行一次，Celery 约 19 秒完成；隔离 MySQL `0023` 读到同一个 owner/task，16 条实际轨迹到 `candidate_saved`。PyMuPDF 取得 491 字符，实际 Qwen 完成结构和技能提及调用，三项提及有原文依据；候选结构验证通过，`needs_input`、`profile_ready=false`。页计数 2、observed `[1,2]`、missing `[]`、双标记；仍 `coverage=unverified`、`accuracy_verified=false`。隔离图谱未参与，链接 `unresolved/entity_linking_unavailable`，不把提及提取当作图谱实体匹配。没有确认简历或写入画像。
+- **收尾**：专用浏览器、M3 worker、唯一合成账号、候选任务/dispatch、16 条轨迹、3 条事件及原始/上传副本均已回收。保留真实隔离 HTTP/MySQL/Redis 供 M4。未动现用库、未构建或发布镜像。
 
 ```mermaid
 flowchart LR
@@ -275,7 +281,7 @@ backend/
 ```
 
 - **边界与复用**：沿用 `resume_agent_team` 的实际 Document → Structure → Entity → Evidence，不构建新的 Agent/Harness 通用设施。锁定 DeepSeek Harness `ce7073d512` 的原生文件工具处理的是 workspace 读取，本域负责星途候选简历加工和确认前证据；不接管该原生工具。遵照既有适配与版本锁，复用 [MinerU 输出契约](https://github.com/opendatalab/MinerU/blob/master/docs/en/reference/output_files.md)、[PyMuPDF 文本接口](https://pymupdf.readthedocs.io/en/latest/recipes-text.html) 和现有 Mammoth/python-docx，不升级、不替换解析逻辑。领域只纳入专属词典 `skill_extractor_lexicon`、`llm_skill_aux`、`entity_patterns` 和三份抽取 schema；图谱种子、岗位词典、跨域隐私词典及角色资产保持原位。
-- **实施及验收**：先完整挪动无反向宿主依赖的解析和专属资产，再挪结构化/实体提及与证据，保留实体链接服务和配置来源由宿主注入。运行时使用同一隔离 QA，仅合成资料；用现有 `2212a11` 职途导航（已检查真实上传代码、尚待浏览器证明）上传，核对 worker、源页/正文覆盖和候选回读。没有真实模型结果则不写通过；不擅自确认或生成后续画像。不照搬旧 pytest 条目。
+- **实施边界**：解析和专属资产先迁到无宿主反向依赖的包，再迁入结构化、实体提及和证据；实体链接服务及配置仍由宿主注入。只用真实隔离 QA 和合成资料，不擅自确认或生成后续画像。
 
 每个域的标准目录模板（保持极简扁平，不套娃）：
 ```text
@@ -307,4 +313,4 @@ domains/<domain_name>/
 
 ## 本机拉取与日常开发建议
 
-按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。M0–M2 已交付；M3 复用当前隔离环境和冻结路由证据，不将旧浏览器结果冒充新版本验收。
+按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。M0–M3 已交付；M4 复用当前隔离环境和冻结路由证据，不将文档提及结果冒充图谱检索验收。
