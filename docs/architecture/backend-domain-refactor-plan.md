@@ -461,7 +461,7 @@ packages/python/cpa_platform/config_runtime/prompt_loader.py
 - **本人回访与他人隔离**：独立 Playwright MCP 在真实职途导航见到「你的经历与能力证据」及可回对合成简历的项目证据；首次报告 GET 200，刷新同任务后报告详情 GET 200、同一 report ID、确认任务、`analysisVersion=20` 和 `improvementsVersion=9`，未重新生成。另一合成学生独立登录后访问该报告只收到 404「当前简历报告不存在」，不泄露内容。普通职业报告列表为 200 空数组，未验证 L4 的正向产出；「后端开发路径」没有发布记录，真实页面和接口保持 `404 / pathway_not_found`，不把空库读路径当作公开数据验收。
 - **收尾与重放**：使用隔离 MySQL/Redis、原前端 `2212a11` 和独立的真实 worker。用旧版 `7926982f` 只解析合成简历并退出；切回 M6 登录同一合成账号，从 `/app/student/career-navigation?task_id=<该账号的候选任务>` 恢复并确认一次，新报告自动出现；刷新并打开「简历诊断报告」，用另一合成账号仅验证已知测试报告的 404。此次旧源临时服务和候选服务已停，三个 M6 合成账号及其数据、两条同 ID 且 owner/参数相符的 QA 图谱待投递、专属浏览器和一次性源码/构建均已回收；不碰 M5 留存、不部署或推送。
 
-#### M7 · 学习成长域（当前 Goal）
+#### M7 · 学习成长域（迁移已提交；用户已清除 Goal）
 
 以 `03f369cd` 为基线。原 Vue `2212a11` 的「技能自评」走 `/app/exams` → `/api/career/assessment{,/questionnaire,/<student_id>}`，不是旧 `/api/pipeline/ext/exams`。原「技能提升」走 `/app/student/learning` → `/api/learning/courses{,/<id>}` 与 `/api/learning/learning/progress{,/<owner>}`；「心仪岗位」走 `/app/student/favorites` → `/api/saved-jobs`，由原岗位目录发布事实提供来源。已登录的隔离真页面回查到题包 200、本人未提交 404、课程/进度 200 空、心仪岗位和目标方向 200 空；隔离库当时无课程、章节或已审核岗位，不以空列表当正向验收。
 
@@ -503,7 +503,7 @@ backend/
 - **代码回查**：隔离 Flask 工厂生成的 257 条 method/path/endpoint 逐条与冻结表一致（SHA-256 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`）。题包与分类资产的 Git blob 未变；真实注册读取到 `reflection-v1-88eac1a578317ed9`。这些不是页面写入验收。
 - **真实页面写入和权威回访**：后端 `9d4bded8`、原 Vue `2212a11`、strict Flask、隔离 MySQL/Redis，无 mock/单元测试。Playwright MCP 的独立上下文在「技能自评」选择 Python 后端工程师，按真实 12 题仅提交一次（含 1 个「暂时无法判断」）；刷新仍见本人原回答，MySQL 唯一记录 `asm_65ab730277894f1b886ffc6f57123cb8`、版本 `reflection-v1-88eac1a578317ed9`、摘要 `fe05da586e463720776b9994d3bc7d0da7376c458c6b64908481c143a1f528b3` 与接口一致。「技能提升」用隔离课程 `m7_isolated_course_9d4bded8` 真实打开详情，只标记第 1 章一次，`0/2 → 1/2`；刷新仍为「本人已标记已学」，MySQL 校验课程/章节/本人关联、`progress=100` 和 `completed=1`，第 2 章未写入。
 - **心仪岗位、练习及隔离**：原发布服务从 loopback 原文发布 `m7-fixture-v1` 的合成岗位；真实岗位目录收藏一次，心仪岗位刷新仍为记录 `1`/同版本/`current`，招聘状态保持 `unknown`，MySQL 发布摘要与固化内容相符。真实页面移除后再次刷新为空，无收藏记录。用原计划存储准备一份**来源有意不可用**的隔离历史计划作为页面输入，不写练习成果；浏览器从学习中心实际 `PUT` 一次并刷新同一 `art_3be564e7333144a1b699`，显示「学生自述（未核验）」及原摘要，MySQL 只有本人练习记录，步骤仍为 0/3。未验报告/模型生成计划或有附件的练习链。另一个合成账号的收藏与课程进度为空、自评没有记录；它读取原账号的自评/进度是 403、练习成果是 404，无内容泄露。
-- **仍待完成的门槛**：本机 browser-use CLI `0.1.13` 已确认安装，但宿主拒绝启动本轮专用浏览器，未完成 CLI 探索步骤；上述结论只来自独立 Playwright MCP 和权威 MySQL。候选/旧版隔离服务已停，两个合成账号、业务输入和结果及 8 个精确归属的 Redis 会话已回收；宿主另外拒绝删除 `output/agent-cloud-m0-qa/m7-runtime`，仅留本轮日志和 Vite 缓存，未尝试绕过。M7 Goal 保持活动。
+- **未完成的门槛**：本机 browser-use CLI `0.1.13` 已确认安装，但宿主拒绝启动本轮专用浏览器，未完成 CLI 探索步骤；上述结论只来自独立 Playwright MCP 和权威 MySQL。候选/旧版隔离服务已停，两个合成账号、业务输入和结果及 8 个精确归属的 Redis 会话已回收；宿主另外拒绝删除 `output/agent-cloud-m0-qa/m7-runtime`，仅留本轮日志和 Vite 缓存，未尝试绕过。M7 Goal 已由用户清除，不把本段记成全部验收。
 
 每个域的标准目录模板（保持极简扁平，不套娃）：
 ```text
@@ -517,22 +517,49 @@ domains/<domain_name>/
 
 ---
 
-### Milestone 8：立 `agent_bridge/` 对接 `domains/agent-cloud/`，正式退役老 `agent_runtime/`（~半天）
-**目标**：先核对锁定版 DeepSeek Harness 原生能力及 `domains/agent-cloud/` 实际复用边界，再接通职业业务，不另造已有的通用基础能力。下面的桥接布局是候选；新链路通过真实 E2E 前不退役老 `backend/app/services/agent_runtime/`。
+### Milestone 8：Agent 业务桥接与旧运行时退役（当前 Goal）
 
-1. 在 `domains/cpa-core/agent_bridge/` 中新建：
-   - **`mcp_server.py`**：把 6 个业务域的核心只读/写能力（查简历抽取结果、检索岗位、查技能图谱、生成/读取职业报告、保存心仪岗位）暴露为标准 MCP Server；
-   - **`career_profile.py`**：声明职业规划 Personal Agent 的 `AgentProfile`（系统人设、默认权限模式、挂载 `mcp_server`）；
-   - **`skills/`**：沉淀垂直领域 `SKILL.md`（`resume-diagnosis`、`career-roadmap`、`mock-interview`、`job-market-analysis`），让 `agent-cloud` 按需渐进加载；
-   - **`implicit_context.py`**：实现 `ImplicitContextProvider`，把前端当前页面（岗位详情/技能图谱/某份报告）注入 Agent。
-2. 补齐 `cpa-core/tests/test_architecture_boundaries.py`（AST 架构守卫）：
-   - 禁止 `cpa-core` 业务域直接 `import` `domains/agent-cloud` 内部模块；
-   - 禁止跨业务域直连对方 `models.py` / `repository.py`；
-   - 禁止 `packages/python/cpa_platform/` 反向引用任何业务域。
-3. 确认前端/API 全部切到新链路后，将老 `backend/app/services/agent_runtime/` 归档退役。
+基线 `c771859c`。原 Vue `2212a11` 的 `/app/student/ai-assistant` 仍走 Flask 的 `/api/agent/chat`、会话历史和 `/api/agent/runs` 等入口；持久任务用 Celery 与 MySQL 事件游标。原业务资源也被 Ask、附件准备、报告与行动计划直接消费。逐条核对消费者实际走到新运行时前，不删旧目录。
+
+```mermaid
+flowchart LR
+  Vue[原星途 Agent] --> Flask[Flask Session / RequestScope]
+  Flask --> Legacy[旧聊天、工作器、历史、任务事件]
+  Legacy --> Read[career:// 业务目录和资料读取]
+  Read --> Data[原有 owner-bound MySQL 或业务来源]
+```
+
+```mermaid
+flowchart LR
+  Vue[原星途 Agent] --> Flask[原认证、路由及统一对外契约]
+  Flask --> Edge[候选可信进程间接线]
+  Edge --> Runtime[AgentCloudRuntime / 既有原生能力]
+  Runtime --> Bridge[actor-aware 职业资料桥接]
+  Flask --> Old[兼容期原入口和在途任务]
+  Old --> Bridge
+  Bridge --> Data[原数据权威，不复制、不扩大权限]
+```
+
+**接线前提**：本机锁定 DeepSeek Harness `ce7073d51254c26cd63b22a60835b8f948deb447` 的 LICENSE 为 MIT，`packages/core/session/src/index.ts` 是原生会话出口；按 `domains/agent-cloud/UPSTREAM_PROVENANCE.md` 区分 TypeScript 原生与本仓 Python 适配。后者 `pyproject.toml` 要求 Python ≥3.11，现有 Flask 用 `mkg` 3.10；不直接跨运行时 import。其公开 `AgentCloudRuntime.create(profiles, plugins, ...)`、`AgentProfile` 和 `ToolContext.actor` 是可复用接线，SSE/事件历史保留原生，不仿造流。现有 FastAPI 直接信任 `X-Actor-*`，仅可由隔离可信上游注入，不能直接接给浏览器。现有 `MCPGateway` 的长连接只向资源端转发 URI 或工具参数；不能把共享连接、模型参数或资源别名当成学生身份。
+
+```text
+domains/cpa-core/cpa_core/agent_bridge/
+├── resources.py     [首批迁入原业务资料目录/分派，保持调用方身份和失败语义]
+├── 后续接线         [待证：复用公开 Profile、ToolContext 或已有安全 MCP 传输]
+└── 业务技能/上下文   [只按已存在且可验收的真实能力增量接入]
+backend/app/services/agent_runtime/
+└── resource_catalog.py [修改为 Flask 业务读取接线，保留旧导入和所有源读取器]
+domains/agent-cloud/   [运行时、事件、工具注册、治理先复用，不在首批改内核]
+```
+
+1. **切片 A**：迁出 Agent 的只读目录与 `career://` 分派；身份继续由原宿主和域服务约束。实际 Vue/Flask 原入口对照、冻结 257 路由，不改前端请求、不新增可访问端点。
+2. **切片 B**：通过可信 actor 注入在隔离环境完成一次真实认证的职业资料问答：工具读实际本人资料、原生事件可回访、另一学生不能读。若采用原生 MCP，须先证明连接或请求与本人授权绑定；不能为了接入退化多租户边界，不能用旧结果或假模型。CLI 探索与 Playwright MCP 串行。
+3. **切片 C**：逐一核对原会话与任务、事件、附件、确认/审批、幂等、在途任务和其他旧导入消费者。记录源版本与可回退安排；通过正常真实页面和重进核对后方可退役。未查到真实入口的能力不造演示；未验证的兼容/存储映射不声称完成。
+
+**切片 A 实施状态**：`agent_bridge/resources.py` 已承接目录归并与只读分派，Flask 接线仍注入原 5 个目录来源及原读取器；入口名、owner 参数、分页选择和原失败语义不变。真实隔离 Flask 工厂生成的全部 257 条 method/path/endpoint 与冻结表逐条相同（SHA-256 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`），不是页面或新运行时验收。本切片尚未接入候选运行时、MCP 端点或改默认路由。
 
 ---
 
 ## 本机拉取与日常开发建议
 
-按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。M0–M4 已交付，下一阶段是 M5 职业情报域。
+按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束。由用户清除的 Goal 保留已知证据及未验收结论，不当成验收完成。
