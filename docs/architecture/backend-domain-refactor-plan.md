@@ -1,7 +1,7 @@
 # 老 `backend/` 按业务域渐进式重构执行计划（本机分步版）
 
 > **核心原则**：拒绝“一口气大爆炸”，**按业务域逐个剥离、每拆一个域提交一个可回滚的绿灯 Commit**。
-> [`domains/agent-cloud/`](../../domains/agent-cloud/) 已有独立实现；历史记录不能证明它在本分支已通过真实产品链路或已具备替换资格。本计划先逐步将老 `backend/` 拆为 **`domains/cpa-core/`** 与 **`packages/python/cpa_platform/`**，最终评估并接通 Agent 桥接。
+> [`domains/agent-cloud/`](../../domains/agent-cloud/) 是独立的通用运行时；历史记录不能证明它在本分支已通过真实产品链路或已具备替换资格。分域迁移将老 `backend/` 的职业业务和公共能力分别拆到 **`domains/cpa-core/`** 与 **`packages/python/cpa_platform/`**。Agent Cloud 接入与替换评估是独立的宿主集成工作，不计入业务域迁移成果。
 
 ---
 
@@ -21,21 +21,21 @@ cpa-agent/
 │   └── common/                     # 通用异常、时间、分页工具
 ├── domains/
 │   ├── agent-cloud/                # ✅ 已完成：5 层独立通用 Personal Agent OS 底座
-│   └── cpa-core/                   # 🔜 本计划逐步拆出的 6 个职业规划业务域 + agent_bridge
-│       ├── domains/
-│       │   ├── identity/           # 域 1：账号、鉴权、用户档案
-│       │   ├── document_intelligence/ # 域 2：简历/文档上传、解析、实体抽取（修正原 entity_extractor 命名）
-│       │   ├── knowledge_graph/    # 域 3：Neo4j 技能/岗位/课程图谱与混合检索
-│       │   ├── career_intelligence/# 域 4：地域舆情分析、行业岗位分析、岗位探索
-│       │   ├── career_navigation/  # 域 5：职途导航（结构化报告、路径规划、AI 面试、陪伴项目）
-│       │   └── learning_growth/    # 域 6：能力自评、学习资源、成果/心仪岗位沉淀
-│       └── agent_bridge/           # 唯一允许连接 domains/agent-cloud 的薄桥接层（MCP Server + Career Profile + Skills）
+│   └── cpa-core/                   # 6 个职业规划业务域
+│       └── cpa_core/domains/
+│           ├── identity/           # 域 1：账号、鉴权、用户档案
+│           ├── document_intelligence/ # 域 2：简历/文档上传、解析、实体抽取
+│           ├── knowledge_graph/    # 域 3：Neo4j 技能/岗位/课程图谱与混合检索
+│           ├── career_intelligence/# 域 4：地域舆情分析、行业岗位分析、岗位探索
+│           ├── career_navigation/  # 域 5：职途导航（结构化报告、路径规划、AI 面试、陪伴项目）
+│           └── learning_growth/    # 域 6：能力自评、学习资源、成果/心仪岗位沉淀
+├── backend/agent_cloud_integration/ # 宿主集成：CPA Profile、工具注册、回环传输和 Flask 适配
 ├── platform-services/parse-sidecar/# 独立文档解析 Sidecar
 └── infra/                          # Docker Compose / DB Init 脚本
 ```
 
 > **依赖红线**：
-> 1. `cpa-core` 与 `agent-cloud` **零直接相互 import**，仅通过 `cpa-core/agent_bridge/`（MCP / HTTP / 注入 `AgentProfile` 与 `Plugin`）协作；
+> 1. 依赖由宿主集成层 `backend/agent_cloud_integration/` 指向 `cpa-core` 的公开业务接口和 `agent-cloud` 的公开运行时接口；两者不相互依赖，也不反向依赖宿主集成层。业务域不放 Agent Cloud 配置、工具注册或运行时代码；
 > 2. 6 个业务域之间只能通过明确公开的 `service.py` / DTO 接口调用，禁止跨城直连对方 ORM Model 或私有文件；
 > 3. 原 `backend/config/` 下的 Prompt、Skills、词典、Schema、问卷，**按归属迁回对应业务域的 `assets/` 目录**，不留在公共 `config_runtime`。
 
@@ -517,7 +517,7 @@ domains/<domain_name>/
 
 ---
 
-### Milestone 8：Agent 业务桥接与旧运行时退役（当前 Goal）
+### Milestone 8：Agent Cloud 宿主集成与旧运行时退役评估（当前 Goal，非业务域迁移）
 
 基线 `c771859c`。原 Vue `2212a11` 的 `/app/student/ai-assistant` 仍走 Flask 的 `/api/agent/chat`、会话历史和 `/api/agent/runs` 等入口；持久任务用 Celery 与 MySQL 事件游标。原业务资源也被 Ask、附件准备、报告与行动计划直接消费。逐条核对消费者实际走到新运行时前，不删旧目录。
 
@@ -633,4 +633,4 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 
 ## 本机拉取与日常开发建议
 
-按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束。由用户清除的 Goal 保留已知证据及未验收结论，不当成验收完成。
+M0–M1 为基线与公共底座，M2–M7 按业务域顺序推进；M8 单列为宿主集成 Goal，不占用或替代业务域迁移 Goal。每次只推进一个活动 Goal，从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束。由用户清除的 Goal 保留已知证据及未验收结论，不当成验收完成。
