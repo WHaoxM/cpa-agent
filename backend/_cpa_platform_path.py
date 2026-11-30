@@ -1,12 +1,16 @@
-"""Make the canonical in-repository platform visible to backend entrypoints."""
+"""Make canonical repository packages visible to backend entrypoints."""
 
 from pathlib import Path
 import sys
 
 
 def ensure_platform_path() -> None:
-    packages = Path(__file__).resolve().parent.parent / "packages" / "python"
-    if (packages / "cpa_platform" / "__init__.py").is_file():
-        location = str(packages)
-        if location not in sys.path:
-            sys.path.insert(0, location)
+    repo = Path(__file__).resolve().parent.parent
+    for root, package in (
+        (repo / "packages" / "python", "cpa_platform"),
+        (repo / "domains" / "cpa-core", "cpa_core"),
+    ):
+        if (root / package / "__init__.py").is_file():
+            location = str(root)
+            if location not in sys.path:
+                sys.path.insert(0, location)

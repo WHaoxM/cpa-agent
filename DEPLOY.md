@@ -99,7 +99,7 @@ python -B -m pytest backend/tests
 
 ## 5. Compose 生产候选层（暂不可正式上线）
 
-本分支的后端候选镜像需在仓库根目录提供公共源码的窄构建上下文：`docker buildx build --build-context cpa_platform_src=./packages/python -f backend/Dockerfile backend`。不要把主上下文改成仓库根目录，以免扩大包含本地配置、数据及构建残留的范围；生产 Compose 的镜像 digest 与发布门禁不变。
+本分支的后端候选镜像需在仓库根目录提供公共底座与业务域的窄构建上下文：`docker buildx build --build-context cpa_platform_src=./packages/python --build-context cpa_core_src=./domains/cpa-core -f backend/Dockerfile backend`。不要把主上下文改成仓库根目录，以免扩大包含本地配置、数据及构建残留的范围；生产 Compose 的镜像 digest 与发布门禁不变。
 
 **此节是当前状态和发布门禁，不是可复制的生产启动步骤。** 镜像改造的阶段、产物契约与停止条件见 [生产级镜像改造计划](docs/specs/production-image-hardening.md)。目标为 Ubuntu 22.04 单机 Docker；目前没有已批准的镜像仓库 digest、服务器 CPU/内存、域名/HTTPS 入口、真实恢复与业务验收，因此不能对外开放正式账号。此前 `docker compose build backend`、使用浮动 tag 现场构建、以及访问宿主机固定 `127.0.0.1:5001` 的候选命令已失效，不得作为上线手册使用。
 

@@ -6,6 +6,8 @@
 import uuid
 import re
 import errno
+from cpa_core.domains.identity.api import identity_service
+
 from flask import request, jsonify
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -782,42 +784,18 @@ def patch_student_profile(student_id: str):
                 "error": "sync_student_profile 必须为布尔值",
             }), 400
 
-        mysql = get_mysql_client()
-        account = mysql.execute(
-            "SELECT id FROM user_account WHERE id = :id LIMIT 1",
-            {"id": student_id},
+        identity = identity_service()
+        outcome, params = identity.patch_legacy_account(
+            student_id, {"name": name, "email": email, "phone": phone, "signature": signature, "avatar": avatar},
         )
-        if not account:
+        if outcome == "missing":
             return jsonify({"success": False, "error": f"account not found: {student_id}"}), 404
-
-        sets = []
-        params: dict = {"id": student_id}
-        if name is not None:
-            sets.append("name = :name")
-            params["name"] = name
-        if email is not None:
-            sets.append("email = :email")
-            params["email"] = email
-        if phone is not None:
-            sets.append("phone = :phone")
-            params["phone"] = phone
-        if signature is not None:
-            sets.append("signature = :signature")
-            params["signature"] = signature
-        if avatar is not None:
-            sets.append("avatar = :avatar")
-            params["avatar"] = avatar
-
-        if not sets:
+        if outcome == "empty":
             return jsonify({"success": False, "error": "no updatable fields"}), 400
-
-        mysql.execute_write(
-            f"UPDATE user_account SET {', '.join(sets)}, updated_at = NOW() WHERE id = :id",
-            params,
-        )
 
         synced = False
         if sync_profile and any(k in params for k in ("name", "email", "phone")):
+            mysql = get_mysql_client()
             profile_row = mysql.execute(
                 "SELECT student_id FROM student_profile WHERE student_id = :id LIMIT 1",
                 {"id": student_id},
@@ -842,11 +820,7 @@ def patch_student_profile(student_id: str):
                     )
                     synced = True
 
-        row = mysql.execute(
-            "SELECT id, name, email, phone, avatar, signature, role, updated_at "
-            "FROM user_account WHERE id = :id",
-            {"id": student_id},
-        )[0]
+        row = identity.legacy_account_profile(student_id)
         return jsonify({
             "success": True,
             "data": {**row, "synced_student_profile": synced},

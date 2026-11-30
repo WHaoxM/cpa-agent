@@ -23,6 +23,8 @@
 
 ## 开源参照与适配边界
 
+- M2 的平台账号 Blueprint、认证运行接线与账号档案 service 位于 [`domains/cpa-core/cpa_core/domains/identity/`](../../domains/cpa-core/cpa_core/domains/identity/)。原后端 API 与中间件路径保留兼容，宿主仍提供 MySQL、全局 strict 配置和既有会话 schema 运维检查。`/api/auth/profile` 是本人账号档案；`student_profile` 中的简历、画像和职业数据不迁入身份域。
+
 - 现有项目：`backend/app/api/_helpers.py` 的 `Principal/RequestScope`、`backend/app/api/admin.py` 服务端 gate、`user_account` 既有表；只接认证入口，不改 owner 语义。
 - `opencode` 本机快照 `388406238bd5ca15564a762840a2362c3a45bd9c` 的 `packages/opencode/src/permission/index.ts`、Codex 本机快照 `a06545b311fe01e51ce855c7aa5d8da21e9e7aaf`：二者是 Agent 工具权限/执行策略，不适合替代 Flask 人类账号与 cookie 会话。
 - 当前 `mkg` 安装 Flask-Login 0.6.3、Flask-Session 0.8.0、Flask-WTF 1.3.0、Flask-Limiter 4.1.1、argon2-cffi 25.1.0：复用 `flask_login.logout_user`、`argon2.PasswordHasher.verify/hash`、Flask-WTF 的 cookie 写 CSRF 和 Flask-Limiter 的登录/改密限速；SQLAlchemy 2 的 `Engine.begin()` 在同一事务中锁账号、校验旧密码及 `auth_epoch`、更新哈希并回读触发器产生的新代数。只在项目薄适配层处理 `user_account`、`Principal` 和业务 role/status，不重造会话/加密状态机。`opencode` 快照 `388406238bd5ca15564a762840a2362c3a45bd9c` 的 `packages/opencode/src/permission/index.ts`、Codex 快照 `a06545b311fe01e51ce855c7aa5d8da21e9e7aaf` 属 Agent 工具授权，不承载人类账号改密；没有复用其权限流。参考：[Flask-Login](https://flask-login.readthedocs.io/en/latest/)、[Flask-Session Redis 配置](https://flask-session.readthedocs.io/en/latest/config.html)、[Flask-WTF CSRF](https://flask-wtf.readthedocs.io/en/latest/csrf/)、[Flask-Limiter 配置](https://flask-limiter.readthedocs.io/en/stable/configuration.html)、[argon2-cffi](https://argon2-cffi.readthedocs.io/en/stable/api.html)。

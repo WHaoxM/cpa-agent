@@ -30,7 +30,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # 复制应用代码
 COPY . .
 COPY --from=cpa_platform_src /cpa_platform /app/platform-src/cpa_platform
-ENV PYTHONPATH=/app/platform-src
+COPY --from=cpa_core_src /cpa_core /app/core-src/cpa_core
+ENV PYTHONPATH=/app/platform-src:/app/core-src
 
 # Only the runtime data paths are writable. New named volumes inherit these
 # ownerships; existing root-owned volumes require an explicit maintenance move.

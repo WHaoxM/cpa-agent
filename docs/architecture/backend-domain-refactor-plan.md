@@ -168,6 +168,54 @@ backend/
 
 ### Milestone 2 ~ 7：按业务域逐个拆出（每次只拆 1 个域，由易到难）
 
+#### M2 · 身份域（当前交付）
+
+基线 `e89ab265`。M2 迁出 `auth` Blueprint 的平台账号功能及其身份服务；`/api/profile/student/...` 的简历、画像、职业资料和可选 `student_profile` 同步仍在旧域，仅将旧档案写入口的 `user_account` 读写委托给身份域。不改变已有路由、端点名称、响应、数据库列或授权；不做数据迁移。
+
+```mermaid
+flowchart LR
+  Browser[专用真实个人中心] --> Login[原登录、CSRF、Redis Cookie]
+  Login --> Principal[数据库重载账号 → 同一 Principal]
+  Principal --> Get[读本人档案和版本]
+  Get --> Save[编辑合成签名并保存]
+  Save --> MySQL[锁本人行、版本核对与提交]
+  MySQL --> Reload[刷新重读同一 owner 和新签名]
+```
+
+```mermaid
+flowchart LR
+  subgraph Before[此前]
+    H[backend Flask] --> A[app.api.auth 与中间件直接读写账号]
+    P[学生资料旧入口] --> D0[MySQL account 行 + student_profile]
+  end
+  subgraph After[M2]
+    H2[原 Flask 入口与兼容导出] --> API[cpa_core.domains.identity API 与运行接线]
+    API --> FS[原生 Flask Login / Session / WTF / Limiter]
+    FS --> R[隔离 Redis]
+    API --> S[IdentityService，注入现有 MySQL client]
+    S --> D[原 user_account / notification 表]
+    P2[旧资料入口仍解析 RequestScope] --> S
+    P2 --> L[只在旧域执行 student_profile 可选同步]
+  end
+```
+
+```text
+domains/cpa-core/cpa_core/domains/identity/ [新增唯一身份域]
+├── api.py                                 [迁入原 Flask Blueprint 合约]
+├── service.py                             [迁入账号/本人档案/通知数据操作]
+├── runtime.py                             [迁入已有 Cookie、CSRF、角色与会话安装逻辑]
+└── session.py                             [迁入现有 Redis 登出防复活适配]
+backend/
+├── _cpa_platform_path.py、Dockerfile       [加入身份源码与窄构建上下文]
+├── app/api/auth.py、app/middleware/account_*.py [保留旧导入和应用接线]
+├── app/services/account_session_schema.py [复用现有运维 CLI/只读就绪检查，无 DDL 改动]
+└── app/api/profile.py                     [仅委托 legacy 账号行，不迁画像或学生资料]
+```
+
+- **复用边界**：继续使用锁定的 [Flask-Login 0.6.3](https://flask-login.readthedocs.io/en/0.6.3/)、[Flask-Session 0.8.0](https://flask-session.readthedocs.io/en/latest/security.html)、Flask-WTF 1.3.0、Flask-Limiter 4.1.1、argon2-cffi 25.1.0；保留现有 Redis SID 轮换、[CSRFProtect](https://flask-wtf.readthedocs.io/en/1.2.x/csrf/) 请求接入、MySQL `auth_epoch` 与 SQLAlchemy 原事务模式。锁定的 DeepSeek Harness `ce7073d512`（MIT，`packages/core/session/src/index.ts`）是 Agent 会话状态，不是平台人类身份；不替换或仿做任何 Harness 原生会话机制。
+- **推进**：应用只组装 MySQL、全局 strict 与会话 schema 检查/运维函数；身份包不反向导入 `backend/app`。保留原 `auth.*` 端点名和相同故障关闭路径。Docker 追加 `--build-context cpa_core_src=./domains/cpa-core`，保持 `backend` 为主 context，不扩大资产边界。
+- **验收**：路由冻结文本一致；M0/M1 使用的前端 `c4a420c` 个人中心只写本地缓存，改用独立前端归档 `2212a11` 的真实账户档案入口（不改前端源码）。隔离浏览器验证匿名 `/app/profile` 跳登录与账号档案 401、真实表单登录、本人档案读取和刷新；验证无 CSRF 的本人写被拒绝、页面保存合成签名成功、实际 MySQL owner/revision 与刷新读回一致；从真实入口恢复合成账号资料，仅回收本阶段专用环境。构建镜像与在线发布另有门槛。
+
 > **兼容技巧**：老 `backend/tests/` 里有 191 个测试文件用 `monkeypatch`/`mock.patch` 写死了旧模块路径。每迁走一个模块，在原路径保留一个 3 行的薄 re-export（或在 `legacy_compat.py` 注册 `sys.modules` 别名），等 6 个域全部迁完并稳定后再统一清理旧路径，**保证每一步 284 个老测试零大面积报错**。
 
 | Milestone | 目标业务域 | 主要迁入源码与归属资产 | 验收标准 |
