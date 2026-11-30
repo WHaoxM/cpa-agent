@@ -1,6 +1,6 @@
 """Bind the career resource bridge to the existing Flask business readers."""
 
-from cpa_core.agent_bridge.resources import discover_resources, read_resource
+from cpa_core.career_resources.resources import discover_resources, read_resource
 
 from .business_resources import (
     OVERVIEW_URI, PORTRAIT_URI, RESUME_URI,

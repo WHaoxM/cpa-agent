@@ -6,43 +6,11 @@ import uuid
 from flask import has_request_context
 from flask_login import current_user
 
-from cpa_core.agent_bridge.cloud_transport import (
-    CloudPilotUnavailable, LearningCloudClient, THREAD_CONTEXT_KEY, TOOL,
-)
-from cpa_core.agent_bridge.learning_records import LEARNING_PROGRESS_URI
+from cpa_core.career_resources.learning_records import LEARNING_PROGRESS_URI
 
-from .egress_pipeline import project_turn
+from app.services.agent_runtime.egress_pipeline import project_turn
 
-
-def _cloud_client(scope):
-    try:
-        return LearningCloudClient(os.environ.get("CPA_AGENT_CLOUD_LEARNING_ORIGIN", ""),
-                                   os.environ.get("CPA_AGENT_CLOUD_LEARNING_TOKEN", ""), scope)
-    except (ValueError, PermissionError) as error:
-        raise CloudPilotUnavailable("候选服务尚未完成本地配置") from error
-
-
-def read_selected_worker_learning(*, scope, mysql, uri, section, offset, limit):
-    """Keep MySQL claim/account checks around exactly one native read."""
-    if (has_request_context() or uri != LEARNING_PROGRESS_URI
-            or scope.student_id != os.environ.get("CPA_AGENT_CLOUD_LEARNING_STUDENT")):
-        return None
-    from ...api._helpers import capture_trusted_agent_worker_scope
-
-    identity = capture_trusted_agent_worker_scope()
-    if identity is None or identity[0] != scope.principal:
-        raise CloudPilotUnavailable("任务资料读取的账号或认领已失效")
-    account = mysql.fetch_one(
-        "SELECT role,status FROM user_account WHERE id=:sid LIMIT 1", {"sid": scope.student_id},
-    )
-    if not account or account.get("role") != "student" or account.get("status") != "active":
-        raise CloudPilotUnavailable("任务没有已核验的学生账号")
-    payload = _cloud_client(scope).read_for_durable_run(
-        run_id=identity[2], section=section, offset=offset, limit=limit,
-    )
-    if capture_trusted_agent_worker_scope() != identity:
-        raise CloudPilotUnavailable("任务资料读取后认领已失效；不返回该结果")
-    return payload
+from .transport import CloudPilotUnavailable, LearningCloudClient, THREAD_CONTEXT_KEY, TOOL
 
 
 def client_for_selected_turn(*, scope, message, content_parts, interaction_mode, plan_mode,
@@ -62,7 +30,11 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
     if (not has_request_context() or not current_user.is_authenticated
             or current_user.id != owner or current_user.row["role"] != "student"):
         return None
-    return _cloud_client(scope)
+    try:
+        return LearningCloudClient(os.environ.get("CPA_AGENT_CLOUD_LEARNING_ORIGIN", ""),
+                                   os.environ.get("CPA_AGENT_CLOUD_LEARNING_TOKEN", ""), scope)
+    except (ValueError, PermissionError) as error:
+        raise CloudPilotUnavailable("候选服务尚未完成本地配置") from error
 
 
 def run_learning_turn(client, *, message, session_id, context, prepared,

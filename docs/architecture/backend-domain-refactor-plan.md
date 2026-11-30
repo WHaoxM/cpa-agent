@@ -521,6 +521,8 @@ domains/<domain_name>/
 
 基线 `c771859c`。原 Vue `2212a11` 的 `/app/student/ai-assistant` 仍走 Flask 的 `/api/agent/chat`、会话历史和 `/api/agent/runs` 等入口；持久任务用 Celery 与 MySQL 事件游标。原业务资源也被 Ask、附件准备、报告与行动计划直接消费。逐条核对消费者实际走到新运行时前，不删旧目录。
 
+**边界**：本里程碑是宿主接线与运行时评估，不是业务域迁移。`domains/agent-cloud` 保持通用，不引入 CPA；CPA 的 Profile/工具注册、回环传输和 Flask 适配放到 `backend/agent_cloud_integration`。业务域只提供原有数据读取，不依赖 Agent Cloud、候选配置或工具注册。不得以 Agent Cloud 试点代替业务域改造。
+
 ```mermaid
 flowchart LR
   Vue[原星途 Agent] --> Flask[Flask Session / RequestScope]
@@ -532,64 +534,67 @@ flowchart LR
 ```mermaid
 flowchart LR
   Vue[原星途 Agent] --> Flask[原认证、路由及统一对外契约]
-  Flask --> Edge[显式选定的本机可信候选接线]
+  Flask --> Edge[宿主集成：显式选定的回环接线]
   Edge --> Runtime[AgentCloudRuntime / 既有原生能力]
-  Runtime --> Bridge[actor-aware 职业资料桥接]
+  Runtime --> Tool[宿主集成：已注册的只读工具]
   Flask --> Old[兼容期原入口和在途任务]
-  Old --> Bridge
-  Bridge --> Data[原数据权威，不复制、不扩大权限]
+  Tool --> Read[业务域：本人资料读取]
+  Old --> Read
+  Read --> Data[原数据权威，不复制、不扩大权限]
 ```
 
 **接线前提**：本机锁定 DeepSeek Harness `ce7073d51254c26cd63b22a60835b8f948deb447` 的 LICENSE 为 MIT，`packages/core/session/src/index.ts` 是原生会话出口；按 `domains/agent-cloud/UPSTREAM_PROVENANCE.md` 区分 TypeScript 原生与本仓 Python 适配。后者 `pyproject.toml` 要求 Python ≥3.11，现有 Flask 用 `mkg` 3.10；不直接跨运行时 import。其公开 `AgentCloudRuntime.create(profiles, plugins, ...)`、`AgentProfile` 和 `ToolContext.actor` 是可复用接线，SSE/事件历史保留原生，不仿造流。现有 FastAPI 直接信任 `X-Actor-*`，仅可由隔离可信上游注入，不能直接接给浏览器。现有 `MCPGateway` 的长连接只向资源端转发 URI 或工具参数；不能把共享连接、模型参数或资源别名当成学生身份。
 
 ```text
-domains/cpa-core/cpa_core/agent_bridge/
-├── resources.py     [首批迁入原业务资料目录/分派，保持调用方身份和失败语义]
-├── learning_records.py [复用原本人学习进度读接口、章节来源、版本和分页]
-├── cloud_learning.py   [用原生 AgentProfile、ToolRegistry 和 ToolContext.actor 接入第一项只读能力]
-├── cloud_transport.py  [可信回环私有入口：原生 Ask/事件回读，以及持久任务的单页工具调用]
-└── 业务技能/上下文   [只按已存在且可验收的真实能力增量接入]
+domains/cpa-core/cpa_core/career_resources/
+├── resources.py [业务资料目录和只读分派；不依赖宿主与运行时]
+└── learning_records.py [本人学习进度、章节来源、版本和分页]
+backend/agent_cloud_integration/
+├── flask_ask.py [原认证下选择显式 Ask 引用、投影工具卡与结果]
+├── transport.py [受信回环调用端及原生 Ask/事件回读的私有入口]
+└── learning_sidecar.py [Python 3.11 组合原生 Profile、ToolRegistry 和 ToolContext.actor]
 backend/app/
 ├── api/agent.py [原 JSON/SSE Ask 入口接线，复用旧会话租约、授权、幂等和持久化]
 └── services/
     ├── agent_runtime/
-    │   ├── learning_cloud_pilot.py [指定学生的显式 Ask 引用；持久任务读取前后核对 MySQL 认领]
     │   ├── resource_catalog.py [Flask 业务读取接线，保留旧导入和所有源读取器]
     │   └── personal_resources.py、tool_egress.py [委托同一学习记录读取器与脱敏规则]
-    └── tools/career_data_read.py [原工具/策略入口保留；仅指定学生认领的任务读取可接候选]
+    └── tools/career_data_read.py [原工具及策略，无候选接线]
 packages/python/cpa_platform/redaction.py [原文本脱敏规则原样下移，供两套进程共用]
-domains/agent-cloud/   [运行时、事件、工具注册、治理先复用，不在首批改内核]
+domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 ```
 
 1. **切片 A**：迁出 Agent 的只读目录与 `career://` 分派；身份继续由原宿主和域服务约束。实际 Vue/Flask 原入口对照、冻结 257 路由，不改前端请求、不新增可访问端点。
 2. **切片 B**：通过可信 actor 注入在隔离环境完成一次真实认证的职业资料问答：工具读实际本人资料、原生事件可回访、另一学生不能读。若采用原生 MCP，须先证明连接或请求与本人授权绑定；不能为了接入退化多租户边界，不能用旧结果或假模型。CLI 探索与 Playwright MCP 串行。
 3. **切片 C**：逐一核对原会话与任务、事件、附件、确认/审批、幂等、在途任务和其他旧导入消费者。记录源版本与可回退安排；通过正常真实页面和重进核对后方可退役。未查到真实入口的能力不造演示；未验证的兼容/存储映射不声称完成。
 
-**切片 A 实施状态**：`agent_bridge/resources.py` 已承接目录归并与只读分派，Flask 接线仍注入原 5 个目录来源及原读取器；入口名、owner 参数、分页选择和原失败语义不变。真实隔离 Flask 工厂生成的全部 257 条 method/path/endpoint 与冻结表逐条相同（SHA-256 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`），不是页面或新运行时验收。本切片尚未接入候选运行时、MCP 端点或改默认路由。
+**切片 A 实施状态**：`career_resources/resources.py` 承接目录归并与只读分派，Flask 接线仍注入原 5 个目录来源及原读取器；入口名、owner 参数、分页选择和原失败语义不变。真实隔离 Flask 工厂生成的全部 257 条 method/path/endpoint 与冻结表逐条相同（SHA-256 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`），不是页面或新运行时验收。A 不接入候选运行时、MCP 端点或改默认路由。
 
 **切片 B 已有证据**：原 Flask strict 会话通过 CSRF、真实账号登录及 `/api/auth/me` 确认两个独立合成学生；实际 `POST /api/learning/learning/progress` 只写本人。本机独立 Python 3.11 环境按仓内依赖范围安装 MCP 2.3.0，并复用 `AgentCloudRuntime.create`、原生 Profile 与工具注册；工具从 `ToolContext.actor` 取当前账号，拒绝在模型参数传 owner。候选只接本人学习进度，Flask 原消费者同用 `learning_records.py`，保留课程/章节来源、版本、分页与原脱敏。实际 Qwen `qwen-plus` 调用工具获得 `recorded`，回答了此次合成章节标记「北窗-27」。原生 `run_turn_stream` 产生 37 个事件（包含工具开始/完成、消息增量、回合完成）；重开 SQLite 读取同一 `thr_6413d106bd7c4b31` / `trn_4035b5c8a0d14c6f`，核对 ID/顺序、完成状态和回复，另一个真实认证账号读不到 thread 或 turn。MySQL 确认本人进度记录 `2`、课程 `m8_learning_fixture_mx3katb3` 的章节 `3`、进度 100、完成标记 1；旧读取也返回 `course_and_chapter_found`。候选结果不是之前业务记录或假模型。257 条冻结路由及摘要再次一致。
 
-**切片 B：可信 Flask 接线和真实 UI**。仅在本机隔离部署按服务端选定已认证学生启用：配置 `CPA_AGENT_CLOUD_LEARNING_STUDENT`、`CPA_AGENT_CLOUD_LEARNING_ORIGIN`（`http://127.0.0.1:<port>`）、`CPA_AGENT_CLOUD_LEARNING_TOKEN`（32 字节随机值编码，不复用模型凭证）、`CPA_SESSION_TURN_LOCK_MODE=redis_required`。候选基于已存在的原生 HTTP edge，仅绑定 `127.0.0.1`，不信反向代理转发头；候选的先验只读资料入口见 `create_learning_progress_runtime` 与 `create_private_cloud_edge`。原 Ask 明确引用一个本人学习进度，才在原 Flask owner/会话租约/资料核验后呼叫候选；其他账号、Ask 未引用该资料、任务模式或附件仍走原入口，未设置名单时关闭候选。B 先验收 JSON，C 再覆盖相同范围的 SSE。运行时从服务端身份派生 actor，模型与浏览器均不能指定 owner；不得拿公共反向代理直接接候选 edge。跨进程失败不双发、不偷偷退到旧引擎。旧会话严格保存候选 thread 绑定，不公开、不入提示词。工具卡取真实完成事件及安全的来源/覆盖；遗漏数据页或版本不一致为 partial，而非把流畅回复算作核验完成。
+**切片 B：可信 Flask 接线和真实 UI**。仅在本机隔离部署按服务端选定已认证学生启用：在导入 Flask 配置前设置 `CPA_AGENT_CLOUD_LEARNING_STUDENT`、`CPA_AGENT_CLOUD_LEARNING_ORIGIN`（`http://127.0.0.1:<port>`）、`CPA_AGENT_CLOUD_LEARNING_TOKEN`（32 字节随机值编码，不复用模型凭证）、`CPA_SESSION_TURN_LOCK_MODE=redis_required`。Python 3.11 从宿主集成包装配 `learning_sidecar.create_learning_progress_runtime` 与 `transport.create_private_cloud_edge`，注入原业务读取，不导入 Flask；服务仅绑定 `127.0.0.1`，不信反向代理转发头。原 Ask 明确引用一个本人学习进度，才在原 Flask owner/会话租约/资料核验后呼叫候选；其他账号、Ask 未引用该资料、任务模式或附件仍走原入口，未设置名单时关闭候选。B 先验收 JSON，C 再覆盖相同范围的 SSE。运行时从服务端身份派生 actor，模型与浏览器均不能指定 owner；不得拿公共反向代理直接接候选 edge。跨进程失败不双发、不偷偷退到旧引擎。旧会话严格保存候选 thread 绑定，不公开、不入提示词。工具卡取真实完成事件及安全的来源/覆盖；遗漏数据页或版本不一致为 partial，而非把流畅回复算作核验完成。
 
 - **可重放 UI**：原 Vue `2212a11` + 本机隔离 Flask + Python 3.11 Agent Cloud。登录专属合成学生，从 `/app/student/learning?course_id=<测试课程>` 的原 UI 标记「松柏-42」一次，进度接口 200，MySQL 对应章 `4` 唯一记录进度 100。用现有深链接 `/app/student/ai-assistant?interaction_mode=ask&resource_uri=career%3A%2F%2Fme%2Flearning-progress` 打开原页面并引用后提交。真实 Qwen 返回该章，原 UI 看到回复及 `career_learning_progress` 工具卡；刷新原会话历史仍为同一回合。重启 Flask 后按同一 session 重开页面、重新引用再问一次，得到同一个候选线程里的新回合，刷新仍能读回两个回合。
 - **权威与权限**：MySQL 的 `session_ac41c2031031` 对应两个助手回复 `trn_d85884fd2f6e4dea`、`trn_be3e5c1a1cb848f9`；SQLite 同一 `thr_4366a408740b4e4b` 持有两个 completed 回合。第一次通过受信的原生事件读取重放 30 条原生记录，两个工具完成，明细覆盖 1/1 且来源版本匹配，未将原会话 JSON 工具卡伪装成 SSE。另一真实浏览器账号既看不到会话，直读原会话/进度亦为 403，自身进度空；私有原生端无服务凭证 401、可信上游代表另一个主体读取同一 thread/events 为 404。257 条冻结路由逐条一致。
 - **切片 C：旧 SSE 接线与跨传输幂等**。受信候选在 Flask 请求上下文内按原规则选定，延迟 SSE 生成器只拿服务端绑定的客户端，绝不从浏览器取得 owner。原 `POST /api/agent/chat/stream` 保留 `: connected`、原事件名/编号、结算后回放与 `[DONE]`；没有假冒实时 token。只对与 JSON 相同的已选学生、明确引用本人学习进度的 Ask 启用，其他 SSE 请求仍旧运行。候选使用老 Flask 已准入且由 owner/session 定域的 key 摘要；不透传客户端原始键，不绕开 MySQL 准入、租约、不双发。连接后的候选错误以原 SSE 错误帧返回，无自动切换旧模型。
 - **SSE 实证**：独立 Playwright MCP 真登录，从原学习 UI 标记新的合成章节「云杉-53」。从同一个已认证浏览器调用既有 SSE API（原 Vue `2212a11` 发送按钮仍只用 JSON，未改前端）。新 Qwen 回合 `trn_a868b5f6fb544797` 返回章节和工具完成，SSE 顺序是 `turn_start → tool_done → 2×reply_delta → turn_done`。同键跨 JSON 以及 SSE 重读都返回 `Idempotency-Replayed: true`、同回合、结构一致的事件 1–5；只有 JSON 字段序列化顺序可以不同。同键修改输入返回 409 `IDEMPOTENCY_KEY_CONFLICT`。刷新原 AI 助手会话仍显示该结果；另一真实账号读取/提交该 owner 会话均 403，无内容。MySQL `session_58aa592f7bc0` 只有一对消息和一笔 completed ledger，SQLite `thr_0c0b13ab825b4ebf` 只有一轮且绑定同一 key 摘要，私有端重放 30 条原生事件含一次工具完成。257 条冻结路由及摘要不变。
 
-**切片 C：持久任务的候选只读接线（端到端尚未通过）**。原 `career_data_read` 先执行既有读取策略。只有试点名单内的本人账号、持有当前 MySQL 认领的 worker、读取 `career://me/learning-progress` 时才走受信回环调用；核对学生角色，远端返回后再次验证认领及账号，失效则丢弃响应，不悄悄用旧读取替换。私有端仅调用已注册的原生只读工具，不新开模型回合，不收工具参数里的 owner，不允许直接对浏览器暴露；完整页才作为正常结果返回，截断或溢出显式标记并给出重读方式。MySQL/Celery 继续负责派发、认领、状态、事件、预算和恢复；未将任务执行器换成 Agent Cloud，默认及其他资料仍走原接线。
+- **接线归位后复验**：原 Vue 从本人学习页标记新合成章节 7「银杏-86」，以原 AI 助手发送按钮提交一次显式引用 Ask。真实 Qwen 返回该章、候选引擎和工具完成，刷新后页面保留答复；本人历史 200，另一合成学生历史 403 且无正文。MySQL `session_63849783c85c` 共有两条消息和唯一本人学习记录；Redis 会话绑定候选 `thr_42cff856eb5f49ef`；SQLite 回合 `trn_fe51a17dfd9147b3` 已完成，重开数据库核对 29 条连续原生事件（含工具开始/完成和回合完成）。Flask 257 条冻结路由逐条相同。本轮复验 JSON UI；SSE 同键重放的证据是上面的历史验证。
+
+**切片 C：持久任务评估**。`6cd7365b` 的试接线没有实证到达工具，而且位置跨进业务工具。当前撤回该试接线和对应的私有 HTTP 路径，`career_data_read` 恢复原读取；MySQL/Celery 继续负责派发、认领、状态、事件、预算和恢复。若继续评估原生能力，接线留在宿主，不让业务工具识别候选运行时。
 
 - **已观察的持久任务轨迹**：隔离原 Vue `2212a11` + Flask `:5115` + Agent Cloud `:5116` + 真实 MySQL/Redis、Celery `cpa.agent.m8.task.qa`（无 Beat）和 Qwen `qwen-plus`。合成学生在原学习页标记章节 6「雪松-64」进度 100；从同一已认证浏览器用既有 `/api/agent/session/create`、`POST /api/agent/runs` 提交一次 `interaction_mode=agent`（不是 Vue 任务发送按钮）。返回 201、`queued`，真实 worker 认领 `run_ed9ce619dc2a4633ab3c5ef3c6cf72c7` 并完成一次规划模型调用，共 1,654 实际 token；执行步骤预检估算输入 16,243、预留输出 2,048，超过单步上限 16,000，先于工具返回 `turn_token_cap_exceeded`，最终 `partial` / `task_budget_exhausted`。实际工具调用 0 次，候选私有入口未收到调用；没有调高预算，也没有以旁路结果替代。
-- **重读与下一步**：原账号读同一 run 和 `events?after_seq=0&limit=30` 均 200，连续 8 条持久事件从 `run.submitted` 到 `run.partial`，派发为 `terminal`；另一合成账号对同两条原接口均 404，无资料。257 条 Flask 路由冻结表逐条一致。尚无任务页成功结果、原生工具回注、恢复/跟进或审批的通过证据。下一步找现有任务入口中能在原预算内执行该读取的路径，验收同一 run 的工具结果和正常页面回访；如确需更改任务模式、提示词上下文或预算，先明确产品取舍，不把未验证的消费者迁出。
+- **重读与下一步**：原账号读同一 run 和 `events?after_seq=0&limit=30` 均 200，连续 8 条持久事件从 `run.submitted` 到 `run.partial`，派发为 `terminal`；另一合成账号对同两条原接口均 404，无资料。257 条 Flask 路由冻结表逐条一致。尚无任务页成功结果、原生工具回注、恢复/跟进或审批的通过证据。下一步从宿主对照现有任务入口和原预算，确认可运行且同等的任务路径，再决定是否有必要做接线。未经确认，不改业务模式、提示词上下文或预算，也不迁出未验证的消费者。
 
 **退役前未覆盖的实际消费者**：
 
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
 | 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；已切的只是上述显式引用，默认 Ask、历史预算和回退仍依赖旧运行时。 |
-| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。Agent Cloud 的 thread/turn/events 不等同于持久任务恢复与状态交接；候选只接一项经认领的读取，实际任务尚未到达该接线，不换队列或导入 SQLite。 |
+| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。Agent Cloud 的 thread/turn/events 不等同于持久任务恢复与状态交接；未接候选、不换队列、不导入 SQLite。 |
 | 媒体、语音、报告/规划/职业探索 | `api/agent_media.py` 和 `job_runtime.py` 仍登记旧媒体处理；`career_exploration_analysis.py`、`career_exploration.py`、`student_workbench.py` 等仍接原资料/任务和计划。没有逐项同等替换，不能删除原模块。 |
 
-**收尾和限度**：文中的页面及接口观察来自独立 Playwright MCP；独立 browser-use CLI 仍不可用（先前宿主拒绝专属启动，未取得可连接端口），不视作双工具验收通过。隔离进程、合成账号、MySQL 会话/任务/事件/检查点及 Redis 会话/任务结果已回收。受文件清理限制，M8 专属 SQLite 子目录 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍在 `output/agent-cloud-m0-qa/m8-runtime`，Python 3.11 环境暂用于后续阶段。默认旧运行时未切换，不部署、不推送。
+**收尾和限度**：文中的页面及接口观察来自独立 Playwright MCP；独立 browser-use CLI 诊断仍无 daemon 和浏览器连接，不视作双工具验收通过。隔离进程、合成账号、MySQL 会话/任务/事件/检查点及 Redis 会话/任务结果已回收；最后一轮复用的 SQLite 已清掉该轮确切 thread、turn、事件、审计和全文索引。受文件清理限制，M8 专属 SQLite 子目录 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍在 `output/agent-cloud-m0-qa/m8-runtime`，Python 3.11 环境暂用于后续阶段。默认旧运行时未切换，不部署、不推送。
 
 ---
 

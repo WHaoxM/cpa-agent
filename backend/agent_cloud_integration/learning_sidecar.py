@@ -7,8 +7,9 @@ runtime. Neither this adapter nor its tool accepts caller-selected identities.
 import asyncio
 import json
 
-from .learning_records import LEARNING_PROGRESS_URI, read_learning_progress
-from .cloud_transport import APP_ID as _PROFILE, TOOL as _TOOL_NAME
+from cpa_core.career_resources.learning_records import LEARNING_PROGRESS_URI, read_learning_progress
+
+from .transport import APP_ID as _PROFILE, TOOL as _TOOL_NAME
 
 
 def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir):

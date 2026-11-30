@@ -11,7 +11,7 @@ import math
 import re
 from typing import Any
 
-from cpa_core.agent_bridge.learning_records import (
+from cpa_core.career_resources.learning_records import (
     LEARNING_PROGRESS_URI, check_page as _check_page, learning_progress_summary,
     page_coverage as _coverage, read_learning_progress,
 )

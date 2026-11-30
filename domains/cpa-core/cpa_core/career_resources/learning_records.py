@@ -1,4 +1,4 @@
-"""Original career://me/learning-progress projection, independent of the Agent engine."""
+"""Original career://me/learning-progress projection, independent of any runtime."""
 
 from cpa_platform.redaction import redact_text
 

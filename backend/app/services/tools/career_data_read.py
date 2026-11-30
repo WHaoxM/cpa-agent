@@ -72,19 +72,14 @@ class CareerDataReadTool(BaseTool):
             if operation == "list":
                 data = list_platform_resources(mysql, student_id=scope.student_id)
             elif operation == "read":
-                from ..agent_runtime.learning_cloud_pilot import read_selected_worker_learning
-
-                page = {
-                    "uri": kwargs.get("uri") or "",
-                    "section": kwargs.get("section") or "overview",
-                    "offset": kwargs.get("offset") if kwargs.get("offset") is not None else 0,
-                    "limit": kwargs.get("limit") if kwargs.get("limit") is not None else 3,
-                }
-                data = read_selected_worker_learning(scope=scope, mysql=mysql, **page)
-                if data is None:
-                    data = read_platform_resource(
-                        mysql, student_id=scope.student_id, dimension=kwargs.get("dimension") or "", **page,
-                    )
+                data = read_platform_resource(
+                    mysql, student_id=scope.student_id,
+                    uri=kwargs.get("uri") or "",
+                    section=kwargs.get("section") or "overview",
+                    dimension=kwargs.get("dimension") or "",
+                    offset=kwargs.get("offset") if kwargs.get("offset") is not None else 0,
+                    limit=kwargs.get("limit") if kwargs.get("limit") is not None else 3,
+                )
             elif operation == "evidence":
                 from ..agent_runtime.evidence_retrieval import build_evidence_pack
 

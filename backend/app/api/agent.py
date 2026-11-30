@@ -14,7 +14,7 @@ import uuid
 import threading
 import traceback
 from flask import request, jsonify, Response
-from cpa_core.agent_bridge.cloud_transport import CloudPilotUnavailable, THREAD_CONTEXT_KEY
+from agent_cloud_integration.transport import CloudPilotUnavailable, THREAD_CONTEXT_KEY
 from ..services.resume_diagnostic_report import ResumeReportStale
 
 from . import agent_bp
@@ -525,7 +525,7 @@ def _prepare_and_record_user_turn(
 
 
 def _learning_cloud_for_request(**kwargs):
-    from ..services.agent_runtime.learning_cloud_pilot import client_for_selected_turn
+    from agent_cloud_integration.flask_ask import client_for_selected_turn
 
     return client_for_selected_turn(**kwargs)
 
@@ -596,7 +596,7 @@ def _run_recorded_supervisor_turn(
             session_context=getattr(session, "context", None),
         )
         if candidate is not None:
-            from ..services.agent_runtime.learning_cloud_pilot import run_learning_turn
+            from agent_cloud_integration.flask_ask import run_learning_turn
 
             state = session_mgr.get_session(session_id)
             if not state or state.student_id != student_id:
