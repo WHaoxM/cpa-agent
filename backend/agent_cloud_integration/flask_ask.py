@@ -1,4 +1,4 @@
-"""Flask host wiring for one explicitly scoped Ask resource."""
+"""Flask host wiring for explicitly scoped candidate Ask turns."""
 
 from contextlib import contextmanager
 import os
@@ -12,7 +12,7 @@ from cpa_core.career_resources.learning_records import LEARNING_PROGRESS_URI
 
 from app.services.agent_runtime.egress_pipeline import project_turn
 
-from . import text_attachment
+from . import resume_report, text_attachment
 from .transport import (
     CloudPilotAuthorizationChanged, CloudPilotUnavailable, LearningCloudClient, THREAD_CONTEXT_KEY, TOOL,
 )
@@ -29,9 +29,10 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
         return None
     if not all(isinstance(p, dict) for p in content_parts):
         return None
-    selected_attachment = None
+    report_only = os.environ.get("CPA_AGENT_CLOUD_REPORT_ONLY") == "true"
+    selected_attachment = selected_report = None
     if attachment_ids:
-        if (os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") != "true"
+        if (report_only or os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") != "true"
                 or not isinstance(attachment_ids, list) or len(attachment_ids) != 1
                 or not isinstance(attachment_ids[0], str)
                 or not all(p.get("type") in {"text", "document"} for p in content_parts)):
@@ -40,9 +41,17 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
         if documents != attachment_ids or not attachment_ids[0]:
             return None
         selected_attachment = attachment_ids[0]
-    elif (not all(p.get("type") in {"text", "resource_ref"} for p in content_parts)
-            or [p.get("uri") for p in content_parts if p.get("type") == "resource_ref"] != [LEARNING_PROGRESS_URI]):
-        return None
+    else:
+        if not all(p.get("type") in {"text", "resource_ref"} for p in content_parts):
+            return None
+        refs = [p.get("uri") for p in content_parts if p.get("type") == "resource_ref"]
+        if refs != [LEARNING_PROGRESS_URI]:
+            if (len(refs) != 1 or os.environ.get("CPA_AGENT_CLOUD_RESUME_REPORTS") != "true"
+                    or not resume_report.selects(refs[0], message)):
+                return None
+            selected_report = refs[0]
+        elif report_only:
+            return None
     if (not has_request_context() or not current_user.is_authenticated
             or current_user.id != owner or current_user.row["role"] != "student"):
         return None
@@ -50,7 +59,7 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
         return LearningCloudClient(os.environ.get("CPA_AGENT_CLOUD_LEARNING_ORIGIN", ""),
                                    os.environ.get("CPA_AGENT_CLOUD_LEARNING_TOKEN", ""), scope,
                                    auth_epoch=current_user.row.get("auth_epoch"),
-                                   attachment_id=selected_attachment)
+                                   attachment_id=selected_attachment, report_uri=selected_report)
     except (ValueError, PermissionError) as error:
         raise CloudPilotUnavailable("候选服务尚未完成本地配置") from error
 
@@ -106,6 +115,66 @@ def prepared_text_page(*, file_id, student_id, session_id, prepared):
         return text_attachment.validate_text(page)
     except ValueError:
         return None
+
+
+def _report_source(*, student_id, uri):
+    """Use the authoritative report reader, not user arguments or a new SQL reader."""
+    from app.services.db import get_mysql_client
+    from app.services.resume_diagnostic_report import (
+        ResumeReportNeedsInput, ResumeReportStale, read_resume_diagnostic,
+    )
+    from cpa_platform.redaction import redact_text
+
+    try:
+        report = read_resume_diagnostic(get_mysql_client(), student_id=student_id,
+                                        report_id=resume_report.URI.fullmatch(uri).group(1))
+    except (ResumeReportNeedsInput, ResumeReportStale) as error:
+        raise LookupError("当前用户无法引用该简历报告") from error
+    try:
+        terms = report.get("limitations")
+        return resume_report.validate({
+            "uri": uri, "version": report["source_confirmation_task_id"],
+            "status": report["status"], "missing_sections": report.get("missing_sections"),
+            "limitations": [redact_text(s, max_len=None) if isinstance(s, str) else s for s in terms]
+            if isinstance(terms, list) else terms,
+        })
+    except ValueError:
+        return None   # Budget/shape mismatch; do not send a clipped projection.
+
+
+def prepared_report_source(*, student_id, uri, prepared):
+    refs = prepared.get("verified_resource_refs") or []
+    if (len(refs) != 1 or refs[0].get("uri") != uri
+            or refs[0].get("status") not in ("partial", "completed")
+            or prepared.get("verified_task_refs") or prepared.get("turn_file_ids") or prepared.get("mount_errors")):
+        raise LookupError("当前用户无法引用该简历报告")
+    source = _report_source(student_id=student_id, uri=uri)
+    if source is not None and (source["version"], source["status"]) != (refs[0].get("version"), refs[0].get("status")):
+        raise LookupError("简历报告的当前来源已变化，请刷新后重新引用")
+    return source
+
+
+def run_resume_report_turn(client, *, message, session_id, context, source, admitted_key_sha256=None):
+    _, native = client.ask(
+        thread_id=None, message=message, report_source=source,
+        idempotency_key="cpa-r1-" + (admitted_key_sha256 or uuid.uuid4().hex),
+    )
+    verified = native.get("status") == "completed" and any(
+        isinstance(call, dict) and call.get("tool") == resume_report.TOOL and call.get("ok") is True
+        and not call.get("truncated") and call.get("ui_view") == resume_report.receipt(source)
+        for call in native.get("tool_calls") or []
+    )
+    if verified and _report_source(student_id=client.student_id, uri=client.report_uri) != source:
+        raise LookupError("简历报告的当前来源已变化，请刷新后重新引用")
+    public = project_turn({
+        "session_id": session_id, "turn_id": native["turn_id"],
+        "engine": resume_report.ENGINE, "interaction_mode": "ask",
+        "turn_status": "completed" if verified else "partial",
+        "reply": resume_report.source_reply(source) if verified else "本轮未核验报告状态与限制，请重新引用这份报告重试。",
+        "tool_calls": [{"tool_name": resume_report.TOOL, "status": "done" if verified else "unavailable"}],
+    }).to_dict()
+    # The turn can complete the read even when the authoritative report is partial.
+    return public, {"_next_session_context": {**(context or {}), "interaction_mode": "ask"}}
 
 
 def run_text_attachment_turn(client, *, message, session_id, context, page, admitted_key_sha256=None):

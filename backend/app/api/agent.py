@@ -598,7 +598,7 @@ def _run_recorded_supervisor_turn(
             require_authoritative=require_authoritative_session,
             session_context=getattr(session, "context", None),
         )
-        attachment_page = None
+        attachment_page = report_source = None
         if candidate is not None and candidate.attachment_id:
             from agent_cloud_integration.flask_ask import prepared_text_page
 
@@ -608,9 +608,16 @@ def _run_recorded_supervisor_turn(
             )
             if attachment_page is None:
                 candidate = None  # Outside the short-TXT slice; no candidate call was made.
+        if candidate is not None and candidate.report_uri:
+            from agent_cloud_integration.flask_ask import prepared_report_source
+
+            report_source = prepared_report_source(student_id=student_id, uri=candidate.report_uri,
+                                                   prepared=prepared)
+            if report_source is None:
+                candidate = None  # Original reader keeps the full shape; no candidate call was made.
         if candidate is not None:
             from agent_cloud_integration.flask_ask import (
-                candidate_account_authority, run_learning_turn, run_text_attachment_turn,
+                candidate_account_authority, run_learning_turn, run_resume_report_turn, run_text_attachment_turn,
             )
 
             state = session_mgr.get_session(session_id)
@@ -618,13 +625,17 @@ def _run_recorded_supervisor_turn(
                 raise LookupError("会话不存在或无访问权限")
             with candidate_account_authority(candidate):
                 pass  # Check again just before transferring data to the private process.
-            execute = run_text_attachment_turn if attachment_page is not None else run_learning_turn
-            inputs = {"page": attachment_page} if attachment_page is not None else {"prepared": prepared}
+            if attachment_page is not None:
+                execute, inputs = run_text_attachment_turn, {"page": attachment_page}
+            elif report_source is not None:
+                execute, inputs = run_resume_report_turn, {"source": report_source}
+            else:
+                execute, inputs = run_learning_turn, {"prepared": prepared}
             data_dict, _result = execute(
                 candidate, message=message, session_id=session_id, context=state.context, **inputs,
                 admitted_key_sha256=idempotency_claim.key_sha256 if idempotency_claim is not None else None,
             )
-            engine = "agent_cloud_attachment" if attachment_page is not None else "agent_cloud_learning"
+            engine = data_dict["engine"]
         else:
             data_dict, _result = _run_supervisor(
                 message, session_id, session, session_mgr,

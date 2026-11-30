@@ -8,7 +8,7 @@ from secrets import compare_digest
 from urllib.parse import urlsplit
 
 from cpa_platform.auth_context import RequestScope
-from . import text_attachment
+from . import resume_report, text_attachment
 
 APP_ID = "cpa_learning_progress"
 TENANT = "cpa"
@@ -48,7 +48,8 @@ def loopback_port(origin: str) -> int:
     return port
 
 
-def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=False):
+def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=False,
+                              enable_resume_reports=False):
     """Expose only the native pilot paths to the trusted Flask process."""
     from edge.http_api import create_http_app
     from contracts import ActorScope
@@ -58,6 +59,12 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
     _require_token(token)
     expected = ("Bearer " + token).encode("ascii")
     native = create_http_app(runtime, allow_dev_default_actor=False)
+    bound_profiles = {
+        text_attachment.APP_ID: (enable_text_attachments, text_attachment.BODY_FIELD,
+                                 text_attachment.validate_text, text_attachment.PAGE),
+        resume_report.APP_ID: (enable_resume_reports, resume_report.BODY_FIELD,
+                               resume_report.validate, resume_report.SOURCE),
+    }
 
     async def edge(scope, receive, send):
         if scope["type"] != "http":
@@ -93,10 +100,12 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
         if turn_thread:
             actor = ActorScope(tenant_id=TENANT, user_id=owner, role="user")
             thread = runtime.store.get_thread(actor, turn_thread)
-            if thread is not None and thread.app_id == text_attachment.APP_ID:
+            binding_spec = bound_profiles.get(thread.app_id) if thread is not None else None
+            if binding_spec is not None:
+                enabled, field, validate, context = binding_spec
                 try:
                     incoming = Request(scope, receive)
-                    if (not enable_text_attachments
+                    if (not enabled
                             or incoming.headers.get("content-type", "").split(";")[0] != "application/json"):
                         raise ValueError("mounted text profile is unavailable")
                     body = bytearray()
@@ -107,10 +116,12 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                     payload = json.loads(body)
                     if not isinstance(payload, dict):
                         raise ValueError("invalid turn payload")
-                    page = text_attachment.validate_text(payload.pop(text_attachment.BODY_FIELD, None))
+                    source = validate(payload.pop(field, None))
+                    if any(spec[1] in payload for spec in bound_profiles.values()):
+                        raise ValueError("multiple bound contexts")
                     native_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 except (ClientDisconnect, ValueError):
-                    await JSONResponse({"detail": "Invalid mounted text context."}, status_code=400)(scope, receive, send)
+                    await JSONResponse({"detail": "Invalid bound context."}, status_code=400)(scope, receive, send)
                     return
                 clean_headers = [(k, v) for k, v in forwarded if k.lower() not in
                                  {b"content-length", b"transfer-encoding"}]
@@ -124,11 +135,11 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                     body_received = True
                     return {"type": "http.request", "body": native_body, "more_body": False}
 
-                binding = text_attachment.PAGE.set((actor.owner_key, turn_thread, page))
+                binding = context.set((actor.owner_key, turn_thread, source))
                 try:
                     await native({**scope, "headers": clean_headers}, receive_native_body, send)
                 finally:
-                    text_attachment.PAGE.reset(binding)
+                    context.reset(binding)
                 return
         await native({**scope, "headers": forwarded}, receive, send)
 
@@ -139,7 +150,7 @@ class LearningCloudClient:
     """Construct new host-owned headers; browser headers are never forwarded."""
 
     def __init__(self, origin: str, token: str, scope: RequestScope, *,
-                 auth_epoch: int, attachment_id: str | None = None):
+                 auth_epoch: int, attachment_id: str | None = None, report_uri: str | None = None):
         _require_token(token)
         loopback_port(origin)
         if (scope.principal.source != "account" or scope.principal_id != scope.student_id
@@ -151,23 +162,31 @@ class LearningCloudClient:
         self.owner_key = f"{TENANT}:{scope.student_id}"
         self.headers = {"Authorization": "Bearer " + token, "X-CPA-Student-Id": scope.student_id}
         self.attachment_id = attachment_id
+        self.report_uri = report_uri
 
     def ask(self, *, thread_id: str | None, message: str, idempotency_key: str,
-            document_page: str | None = None) -> tuple[str, dict]:
+            document_page: str | None = None, report_source: dict | None = None) -> tuple[str, dict]:
         import httpx
 
         if thread_id is not None and not _THREAD.fullmatch(thread_id):
             raise CloudPilotUnavailable("候选会话绑定无效")
         if bool(self.attachment_id) != bool(document_page) or (document_page and thread_id):
             raise CloudPilotUnavailable("候选附件必须绑定本轮已核验文本")
-        app_id = text_attachment.APP_ID if document_page else APP_ID
+        if (bool(self.report_uri) != bool(report_source)
+                or report_source and (document_page or thread_id or report_source.get("uri") != self.report_uri)):
+            raise CloudPilotUnavailable("候选报告必须绑定本轮已核验来源")
+        app_id, title = APP_ID, "学习进度"
+        if document_page:
+            app_id, title = text_attachment.APP_ID, "会话附件"
+        elif report_source:
+            app_id, title = resume_report.APP_ID, "简历诊断报告"
         try:
             with httpx.Client(base_url=self.origin, headers=self.headers, trust_env=False,
                               follow_redirects=False, timeout=httpx.Timeout(95, connect=3)) as http:
                 if not thread_id:
                     response = http.post("/v1/threads", json={
                         "app_id": app_id, "permission_mode": "readonly",
-                        "title": "会话附件" if document_page else "学习进度",
+                        "title": title,
                     })
                     response.raise_for_status()
                     thread = response.json()
@@ -185,6 +204,8 @@ class LearningCloudClient:
                 }
                 if document_page is not None:
                     turn_body[text_attachment.BODY_FIELD] = text_attachment.validate_text(document_page)
+                if report_source is not None:
+                    turn_body[resume_report.BODY_FIELD] = resume_report.validate(report_source)
                 response = http.post(f"/v1/threads/{thread_id}/turns", json=turn_body)
                 response.raise_for_status()
                 payload = response.json()

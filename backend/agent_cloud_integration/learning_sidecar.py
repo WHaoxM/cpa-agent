@@ -1,4 +1,4 @@
-"""Actor-bound learning progress tool for the candidate Agent Cloud runtime.
+"""Compose the candidate runtime and its actor-bound learning progress tool.
 
 The authenticated host must bind the native ActorScope before calling the
 runtime. Neither this adapter nor its tool accepts caller-selected identities.
@@ -10,10 +10,11 @@ import json
 from cpa_core.career_resources.learning_records import LEARNING_PROGRESS_URI, read_learning_progress
 
 from .transport import APP_ID as _PROFILE, TOOL as _TOOL_NAME
-from . import text_attachment
+from . import resume_report, text_attachment
 
 
-def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir, enable_text_attachments=False):
+def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir, enable_text_attachments=False,
+                                     enable_resume_reports=False):
     """Compose the isolated career slice; the public CPA runtime is not changed."""
     from contracts import PermissionMode
     from runtime import AgentCloudRuntime, AgentProfile
@@ -26,7 +27,7 @@ def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir, enable_
             "只基于返回的记录回答，区分未记录、未读完和已记录；不把记录当作能力认证。"
         ),
     )
-    profiles = [profile]
+    profiles = [profile] if mysql is not None else []
     if enable_text_attachments:
         profiles.append(AgentProfile(
             app_id=text_attachment.APP_ID, default_permission_mode=PermissionMode.READONLY,
@@ -37,6 +38,14 @@ def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir, enable_
                 "资料没有答案就如实说明，不读取任何其他能力或资料。"
             ),
         ))
+    if enable_resume_reports:
+        profiles.append(AgentProfile(
+            app_id=resume_report.APP_ID, default_permission_mode=PermissionMode.READONLY,
+            system_prompt=(
+                "请先调用 career_resume_report_limits，读取本轮明确引用的简历报告状态与限制。"
+                "只读取这个工具，缺少章节不要补写，不判断简历事实、能力或岗位适配度。"
+            ),
+        ))
     runtime = AgentCloudRuntime.create(
         profiles=profiles, data_dir=data_dir,
         enable_scheduler=False, enable_background_reflection=False,
@@ -45,9 +54,12 @@ def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir, enable_
     # optional tools are exposed as a side effect of creating a native runtime.
     for spec in runtime.tools.list_specs():
         runtime.tools.unregister(spec.name)
-    install_learning_progress_tool(runtime.tools, mysql=mysql, tenant_id=tenant_id)
+    if mysql is not None:
+        install_learning_progress_tool(runtime.tools, mysql=mysql, tenant_id=tenant_id)
     if enable_text_attachments:
         text_attachment.install_tool(runtime.tools)
+    if enable_resume_reports:
+        resume_report.install_tool(runtime.tools)
     return runtime
 
 
@@ -79,7 +91,7 @@ def install_learning_progress_tool(registry, *, mysql, tenant_id: str) -> None:
     async def read(ctx, arguments):
         actor = ctx.actor
         if (actor.tenant_id != tenant_id or actor.role != "user"
-                or text_attachment.PAGE.get() is not None):
+                or text_attachment.PAGE.get() is not None or resume_report.SOURCE.get() is not None):
             return result({"success": False, "status": "denied", "message": "当前身份不能读取学生学习进度"})
         if set(arguments) - {"section", "limit", "offset"}:
             return result({"success": False, "status": "invalid_request", "message": "仅允许 section、limit、offset"})
