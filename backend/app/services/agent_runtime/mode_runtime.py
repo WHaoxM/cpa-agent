@@ -1629,8 +1629,17 @@ class ModeRuntime:
                         )
                     )
                     attachment_prefix = attachment_bundle.system
-                    if assembled_context and assembled_context.system_tail:
-                        attachment_prefix += "\n\n" + assembled_context.system_tail
+                    if assembled_context:
+                        # Explicit files define the document evidence scope for
+                        # this turn. Prior replies, memory and summaries can
+                        # contain plausible answers from a different file.
+                        current_sources = (
+                            assembled_context.attachment_context,
+                            assembled_context.evidence_context,
+                        )
+                        attachment_prefix = "\n\n".join(
+                            part for part in (attachment_prefix, *current_sources) if part
+                        )
                     completeness = (
                         "【附件完整性】以下材料均为全文（complete=true），必须按全文作答"
                         "（含文末教育经历/奖项等）；禁止声称「只读到开头/专业技能」。"
@@ -1652,6 +1661,8 @@ class ModeRuntime:
                         )
                     sys_prompt = (
                         f"{attachment_prefix}\n\n{completeness}{dump_rule}\n\n"
+                        "附件问题只按本轮显式挂载的文件回答，不能用其他资料替代附件正文。"
+                        "如需对照未挂载的旧附件，请让用户同时选择要比较的文件。\n\n"
                         f"{get_ask_thinking_instruction()}"
                     )
                     user_block = (
@@ -1659,13 +1670,8 @@ class ModeRuntime:
                         + doc_pack
                         + f"\n\n用户问题：{message or '请基于附件给出简要职业建议'}"
                     )
-                    prior_messages = (
-                        list(assembled_context.messages[:-1])
-                        if assembled_context and assembled_context.messages else []
-                    )
                     model_messages = [
                         {"role": "system", "content": sys_prompt},
-                        *prior_messages,
                         {"role": "user", "content": user_block},
                     ]
                     llm = None
