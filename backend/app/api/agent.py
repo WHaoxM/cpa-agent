@@ -524,24 +524,20 @@ def _prepare_and_record_user_turn(
     return raw_message, prepared
 
 
+def _learning_cloud_for_request(**kwargs):
+    from ..services.agent_runtime.learning_cloud_pilot import client_for_selected_turn
+
+    return client_for_selected_turn(**kwargs)
+
+
 def _run_recorded_supervisor_turn(
     session_mgr, session_id, session, student_id, message, *,
     plan_mode, confirmed_constraints, interaction_mode, attachment_ids,
     content_parts, voice_turn_id, use_memory, engine,
     idempotency_ledger=None, idempotency_claim=None,
-    expected_session_incarnation=None, scope=None,
+    expected_session_incarnation=None, candidate=None,
 ):
     """Serialize admission, STM, execution and settlement for one session."""
-    candidate = None
-    if scope is not None and engine == "supervisor":
-        from ..services.agent_runtime.learning_cloud_pilot import client_for_selected_turn
-
-        candidate = client_for_selected_turn(
-            scope=scope, message=message, content_parts=content_parts,
-            interaction_mode=interaction_mode, plan_mode=plan_mode,
-            confirmed_constraints=confirmed_constraints, attachment_ids=attachment_ids,
-            voice_turn_id=voice_turn_id, use_memory=use_memory,
-        )
     coordinator = get_session_coordinator()
     with coordinator.lock(session_id) as turn_lease:
         if candidate is not None and not (turn_lease and turn_lease.require_authoritative_session):
@@ -607,6 +603,7 @@ def _run_recorded_supervisor_turn(
                 raise LookupError("会话不存在或无访问权限")
             data_dict, _result = run_learning_turn(
                 candidate, message=message, session_id=session_id, context=state.context, prepared=prepared,
+                admitted_key_sha256=idempotency_claim.key_sha256 if idempotency_claim is not None else None,
             )
             engine = "agent_cloud_learning"
         else:
@@ -767,6 +764,12 @@ def chat():
                 return response, admission.replay_status
             claim = admission.claim if admission is not None else None
             try:
+                candidate = _learning_cloud_for_request(
+                    scope=scope, message=message, content_parts=content_parts,
+                    interaction_mode=interaction_mode, plan_mode=plan_mode,
+                    confirmed_constraints=confirmed_constraints, attachment_ids=attachment_ids,
+                    voice_turn_id=voice_turn_id, use_memory=use_memory,
+                )
                 data_dict = _run_recorded_supervisor_turn(
                     session_mgr, session_id, session, scope.student_id, message,
                     plan_mode=plan_mode,
@@ -777,7 +780,7 @@ def chat():
                     voice_turn_id=voice_turn_id,
                     use_memory=use_memory,
                     engine="supervisor",
-                    scope=scope,
+                    candidate=candidate,
                     idempotency_ledger=ledger,
                     idempotency_claim=claim,
                     expected_session_incarnation=getattr(
@@ -1022,6 +1025,21 @@ def chat_stream():
             )
             return response, admission.replay_status
 
+    candidate = None
+    candidate_error = None
+    if mode == "supervisor":
+        # Bind the verified Flask account while the request context still
+        # exists. A deferred WSGI stream has no Flask-Login request context.
+        try:
+            candidate = _learning_cloud_for_request(
+                scope=scope, message=message, content_parts=content_parts,
+                interaction_mode=interaction_mode, plan_mode=plan_mode,
+                confirmed_constraints=confirmed_constraints, attachment_ids=attachment_ids,
+                voice_turn_id=voice_turn_id, use_memory=use_memory,
+            )
+        except CloudPilotUnavailable as error:
+            candidate_error = str(error)
+
     if mode == "langgraph_legacy":
         message, _prepared = _prepare_and_record_user_turn(
             session_mgr, session_id=session_id, student_id=scope.student_id,
@@ -1036,6 +1054,8 @@ def chat_stream():
         try:
             yield ": connected\n\n"
             try:
+                if candidate_error is not None:
+                    raise CloudPilotUnavailable(candidate_error)
                 supervisor_turn = _run_recorded_supervisor_turn(
                     session_mgr, session_id, session, scope.student_id, message,
                     plan_mode=plan_mode,
@@ -1046,6 +1066,7 @@ def chat_stream():
                     voice_turn_id=voice_turn_id,
                     use_memory=use_memory,
                     engine="supervisor_stream",
+                    candidate=candidate,
                     idempotency_ledger=ledger,
                     idempotency_claim=claim,
                     expected_session_incarnation=getattr(
@@ -1056,6 +1077,10 @@ def chat_stream():
                 for event in supervisor_turn.get("events") or []:
                     sse_data = json.dumps(event, ensure_ascii=False)
                     yield f"id: {event.get('event_id')}\nevent: {event.get('type')}\ndata: {sse_data}\n\n"
+            except CloudPilotUnavailable as error:
+                error_data = {"type": "error", "code": "AGENT_CLOUD_LEARNING_UNAVAILABLE",
+                              "content": str(error)}
+                yield f"data: {json.dumps(error_data, ensure_ascii=False)}\n\n"
             except ResumeReportStale:
                 error_data = {"type": "error", "code": "RESOURCE_VERSION_CONFLICT",
                               "content": "引用报告与当前已确认简历版本不一致，请重新引用当前版本。"}

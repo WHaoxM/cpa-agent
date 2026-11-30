@@ -13,6 +13,7 @@ from cpa_core.agent_bridge.learning_records import LEARNING_PROGRESS_URI
 
 from .egress_pipeline import project_turn
 
+
 def client_for_selected_turn(*, scope, message, content_parts, interaction_mode, plan_mode,
                              confirmed_constraints, attachment_ids, voice_turn_id, use_memory):
     """Do not divert unrelated turns or accept client-controlled pilot settings."""
@@ -37,7 +38,8 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
         raise CloudPilotUnavailable("候选服务尚未完成本地配置") from error
 
 
-def run_learning_turn(client, *, message, session_id, context, prepared):
+def run_learning_turn(client, *, message, session_id, context, prepared,
+                      admitted_key_sha256=None):
     refs = prepared.get("verified_resource_refs") or []
     if (len(refs) != 1 or refs[0].get("uri") != LEARNING_PROGRESS_URI
             or refs[0].get("status") != "recorded"):
@@ -45,12 +47,13 @@ def run_learning_turn(client, *, message, session_id, context, prepared):
     ctx = dict(context) if isinstance(context, dict) else {}
     thread_id, native = client.ask(
         thread_id=ctx.get(THREAD_CONTEXT_KEY), message=message,
-        idempotency_key="cpa-learning-" + uuid.uuid4().hex,
+        idempotency_key="cpa-learning-" + (admitted_key_sha256 or uuid.uuid4().hex),
     )
     tool_calls = []
     pages = []
     # These are the candidate's actual folded tool completions, not simulated
-    # progress. Only the old JSON UI-safe fields go back to the existing page.
+    # progress. The existing JSON and post-settlement SSE transports both
+    # render only these public fields from the shared egress projection.
     for call in native.get("tool_calls") or []:
         if not isinstance(call, dict) or call.get("tool") != TOOL:
             continue
