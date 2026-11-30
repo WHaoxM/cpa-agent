@@ -58,6 +58,8 @@ $env:PYTHONUTF8 = '1'
 
 ### Milestone 0：先冻结基线，再清理确认为无用的代码
 
+**M0 已完成**：用户确认后，`99187c95` 只删除下列 27 个文件（3954 行），无其他源码改动、无迁移、无现用库 DDL。用同一严格模式离线工厂重新导出，全部 257 条 `methods / path / endpoint` 逐行与冻结 TSV 一致，SHA-256 不变。新的独立 Testing Agent 对 `99187c95:5109` 与原 `cpa-xingtu@c4a420c:5194` 先用 browser-use 探索、再用 Playwright MCP 完成原旅程，结果 `passed`：匿名接口 401；真实 CSRF、登录、本人及首页接口 200；首页显示合成学生与学习进展；刷新期间实际重读同一 owner、`student` 角色及完整首页数据，且合成数据与删除前一致。除登录外无业务写请求，独立浏览器标签及专用配置均已回收。隔离 HTTP 环境、MySQL 和 Redis 交给 M1 继续使用，部署前仍须处理下述新库初始化缺陷。
+
 **路由基线**：`feat/agent-cloud-os` 源码 `643679f1`，以 `mkg` 3.10.19 / Flask 3.1.3 实际构建应用，已冻结 [257 条路由](../archive/route_snapshot_before_refactor.txt)。格式为 `methods<TAB>path<TAB>endpoint`，UTF-8、LF 归一化 SHA-256 为 `15e70447afdd379522defcc50147abaabfecd29af93819c7ab2181a1c21c0f1b`。采集时不启动监听，进程内阻断出站，未向现用库发送 DDL。
 
 **删除前浏览器基线 `passed`（独立 Testing Agent）**：`cpa-xingtu@c4a420c` 独立归档在 `127.0.0.1:5194` 以 HTTP 模式代理后端 `d8c2214a:5109`（与 `643679f1` 后端源码一致）。隔离库 `cpa_agent_m0_qa_c97ebf7a73de` 为 `0023_career_relation_projection`，三条触发器、唯一合成学生；Redis `:16479` 为任务专用进程。先用 browser-use CLI `0.1.13` 确认匿名跳转，再串行用独立 Playwright MCP 上下文验证：匿名到 `/login` 且 `me`、`dashboard` 均 401；真实 CSRF 与登录均 200，回到 `/app/dashboard`，可见「M0 合成学生」「学习进展」；刷新实际重发请求，`/api/auth/me` 本人身份与准入角色正确，`/api/home/dashboard` 完整合成状态与刷新前一致。未触发业务资料写入。首次隔离 Vite 误设 `/api` 前缀，产生 `/api/api/...` 404；按前端原配置只去掉额外前缀，原源码不改。CLI 专用配置及 MCP 测试标签已回收；暂保留隔离服务和夹具用于批准后的同旅程复验。
@@ -67,8 +69,8 @@ $env:PYTHONUTF8 = '1'
 ```text
 backend/app/
 ├── __init__.py、api/、middleware/       [复用，不改路由或鉴权]
-├── utils/、services/agent_runtime/     [10 个具名候选，未批准，不删]
-└── models/、schemas/                   [整包候选，未批准，不删]
+├── utils/、services/agent_runtime/     [已删除 10 个经确认候选]
+└── models/、schemas/                   [已删除 17 个经确认候选]
 docs/
 ├── architecture/backend-domain-refactor-plan.md [更新本计划]
 └── archive/route_snapshot_before_refactor.txt     [新增冻结基线]
@@ -94,7 +96,7 @@ flowchart LR
 
 1. **复测路由**：在 `backend/` 用 `mkg` 的一次性 `python -B` 进程，导入前清除继承的项目配置与服务凭据，设置 `PYTHON_DOTENV_DISABLED=1`、`CPA_DEMO_MODE=false`；用 `sys.addaudithook` 阻断 `socket.connect`、`socket.sendto` 和 `socket.getaddrinfo`，用 `logging.NullHandler` 避免写应用日志。实际调用 `from app import create_app`，对 `url_map.iter_rules()` 导出方法（排序后空格分隔）、路径、endpoint，按整行排序，与冻结 TSV 比较，不覆盖原件。禁止在默认配置下直接调用构造器，它会尝试建表。
 2. **浏览器基线**：只使用版本匹配的隔离库、合成学生、HTTP 前端和对应后端。匿名访问学生首页应进登录；真实登录后可见本人首页，`/api/auth/me` 和受保护的 `/api/home/dashboard` 对应测试学生，刷新后再读仍然一致。记录准确运行版本、可见断言、权威重读；环境不就绪不代用日常库。
-3. **拟删清单，已请求确认，尚未删**：在 702 份受 Git 跟踪的后端/独立域 Python 文件中核对导入与公有符号，并搜索完整包路径。包外命中为文档或不同模块的同名符号；模型、Schema 存在包内依赖，不拆开删除。启用强密钥的严格认证后，同一离线工厂仍注册原 257 条路由，未加载候选；这不替代业务 E2E。历史隔离记录不授权删除，不删数据库表或数据。
+3. **实际删除清单（已获用户确认）**：删除前在 702 份后端/独立域 Python 文件中核对导入与公有符号，并搜索完整包路径。包外命中为文档或其他模块的同名符号；模型、Schema 存在包内依赖，两组整包处理。启用强密钥的离线工厂仍注册原 257 条路由，未加载候选。历史隔离记录未被当作授权；没有删除数据库表或数据。
 
    | 路径前缀 | 确切候选 |
    | --- | --- |
@@ -102,7 +104,7 @@ flowchart LR
    | `backend/app/services/agent_runtime/` | `agent_loop_integration.py` |
    | `backend/app/models/` | `__init__.py`、`account.py`、`admin_data.py`、`base.py`、`conversation.py`、`job.py`、`match.py`、`report.py`、`student.py`、`task.py` |
    | `backend/app/schemas/` | `__init__.py`、`agent.py`、`common.py`、`job.py`、`match.py`、`report.py`、`student.py` |
-4. **完成标准**：仅删除已批准且核查通过的文件；路由快照完全一致，删除前后真实隔离旅程均通过并本地提交。删除前基线已通过。等待确认上表范围，尚未删除或复验，不启动 M1。
+4. **完成核对**：批准范围与 Git 删除列表相同，路由快照完全一致，删除前后独立真实旅程均通过。M1 从此基线继续，不能把旧版本的浏览器结果转用于 M1 新代码。
 
 ---
 
@@ -113,7 +115,7 @@ flowchart LR
    - **`auth_context/`**：从 `backend/app/api/_helpers.py` 抽离 `Principal` 与 `RequestScope`（斩断 9 处 `tools/middleware -> api` 反向依赖），原 `_helpers.py` 保留 re-export 兼容；
    - **`jobs/`**：从 `backend/app/services/agent_runtime/media/jobs.py` 抽离共享 `celery_app`（斩断 7 个业务任务文件被迫依赖 `agent_runtime` 的循环），原文件保留 re-export；
    - **`config_runtime/`**：迁入 3 个纯通用引擎（`loader`、`prompt_loader`、`integration_loader`），不含任何业务 Prompt/词典/规则资产。
-2. **验收**：`pytest backend/tests` 全绿 + 确认 `backend/app/services/` 下非 Agent 文件不再 `import agent_runtime` → Commit。
+2. **验收**：路由与 M0 快照相同，真实浏览器登录、受保护首页及刷新重读通过，至少一条由迁移后的共享 Celery 入口承载的实际业务任务从入口到 worker 再到结果重读完成；核对受迁移影响的非 Agent 调用者不再引用旧入口。保持身份、配置加载、队列名和兼容路径，再本地提交。
 
 ---
 
@@ -160,4 +162,4 @@ domains/<domain_name>/
 
 ## 本机拉取与日常开发建议
 
-按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。基线提交不是 M0 交付；M0 下一步只准备隔离浏览器基线与审核候选，删除单独确认。
+按 **M0 → M1 → M2 → … → M8** 顺序，每个 Milestone 一个活动 Goal，不并行改业务域。各 Goal 从已核对的实际入口、目录变动和验收场景开始，真实验收、本地提交后才结束并创建下一个。M0 已交付；M1 复用当前隔离环境和冻结证据，不将旧浏览器结果冒充新版本验收。
