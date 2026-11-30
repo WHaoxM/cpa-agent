@@ -396,6 +396,10 @@ cpa-xingtu/                                             [复用原版组件、�
 
 第二条不同的合成自述（`run_fef03d419b83429bb43b6261b5005c6d` / `turn_3c92ae276cc9496481212edd`）的最小隔离诊断只记异常位置：真实首轮模型在 `comparisons` 项的对象字段门禁被拒，既有一次纠正又在顶层字段门禁被拒。页面刷新得到原失败而非假成功。参考[千问结构化输出说明](https://help.aliyun.com/en/model-studio/qwen-structured-output)（JSON Object 本身不约束字段），把两处精确对象契约写回业务提示词，纠正携带当前明确请求及对应字段要求；保留现有校验、来源边界、一次纠正和 provider。修正后须从正常页面重新验证成功与持久重读，目前未记通过。
 
+**修正候选 `7297dabd` 仍未过分析成功门槛**：新的独立 Playwright 会话使用无探索历史的专用合成账号，从原入口新建 `exp_b98b11783efa4d5092e25bc1`，两次比较 PATCH 到 revision 3，唯一一次正常分析提交后持久绑定 `run_9f532fc3064a47069aaaf646b6b7679d` / `turn_ffda33c7783e4b2e8270061d`。无插桩 worker 一次认领，三项来源读取完成，两次真实 Qwen HTTP 200；MySQL 最终 `failed / terminal`（seq 13 step_failed、seq 14 run.failed，revision 4），没有报告结果或尝试轮次。页面仍有明确失败提示，原任务未重发。已证明不是 MySQL 准备、传输或 provider 连接问题；本次终态未定位到具体字段，不能把前次两处错误当作本次确定根因。下一步使用允许字段/类型与校验阶段的结构化诊断（不留模型原文或秘密），对照已锁定 provider 的真实结构化响应能力与现有 schema 构建器；不继续只改提示词、放松来源校验或加入第二套原生流程。M5 仍活动，不进入 M6。
+
+刷新 GET 200 回读同一失败 turn、原消息、两方向及 `source=current`；没有额外分析 POST，退出 200 后会话为 401。已确认回收两位合成学生、两条目录、两份探索、3 个 run/turn/outbox、44 条运行事件、对应检查点/会话和 Redis 键、浏览器临时产物及专用 API/worker；保留隔离 QA 基线、已就绪检查点 schema 与前端，未动日常数据。下一次从新合成账号起步。
+
 每个域的标准目录模板（保持极简扁平，不套娃）：
 ```text
 domains/<domain_name>/
