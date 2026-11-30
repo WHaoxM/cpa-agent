@@ -1,6 +1,6 @@
 # 当前工作入口（2026-10-23）
 
-**`feat/agent-cloud-os` 当前任务**：从[后端分域重构执行计划](architecture/backend-domain-refactor-plan.md)接续。M0–M4 已完成当时的阶段验收；M5 按用户要求跳过，未完成验收。M6 职途导航域已迁入 `cpa-core`（`ea1c2298`），缺确认资料的路径已对照；新上传在迁移前已存在的图谱导入问题处中断，仍在验证有真实确认来源的报告链。本分支仅以该计划记录交付和隔离验收状态，下列旧任务状态不作为运行基线。
+**`feat/agent-cloud-os` 当前任务**：从[后端分域重构执行计划](architecture/backend-domain-refactor-plan.md)接续。M0–M4 已完成当时的阶段验收；M5 按用户要求跳过，未完成验收；M6 职途导航域已迁入 `cpa-core`（`ea1c2298`），独立验收了有来源的确认、报告生成、本人刷新与他人隔离。当前源码新上传仍有原图谱导入问题，不算通过。下一阶段是 M7 学习成长域。本分支仅以该计划记录交付和隔离验收状态，下列旧任务状态不作为运行基线。
 
 2026-10-24 **生产 Agent runtime 已切到 `a9376fa18937876890ee8d9f27330f2ae9c91d58`，联网搜索失败关闭补丁仍仅在隔离候选树**：CPA API/worker 已按批准切换到受保护 `source-a9376fa`；API 仅监听 `127.0.0.1:5001`，本机 health、安全 CORS、Secure Cookie 与 worker 空闲/队列检查通过；Beat 保持旧 `source-5bfcf76`，未触碰。没有 Alembic 迁移，启动时五项既有表均已存在。另一个隔离分支对明确当前外部信息请求增加 provider 状态、真实工具结算与来源校验，并防止无来源时回退到模型记忆；其离线测试 `22 passed`，其中含 FakeLLM 对真实 ToolNode/ToolMessage 回注边界的测试；未联网验证，尚未提交/推送/部署。provider 凭据与当前公网可达性未在本轮确认。细节见 [Agent 业务资源 owner](guides/agent-business-resources.md) 的 2026-10-24 搜索边界段。
 
