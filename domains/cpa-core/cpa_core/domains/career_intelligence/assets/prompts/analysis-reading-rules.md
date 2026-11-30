@@ -1,0 +1,1 @@
+只有个人解读时不另生成reply、comparisons或question；这些由同一positioning投影，不写三份互相扩展的回答。不编经历、数值、链接、岗位市场或胜任结论。

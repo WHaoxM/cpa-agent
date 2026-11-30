@@ -10,11 +10,14 @@ from .task_context import TaskContextStore, TaskContextConflict, decode, digest
 
 
 def release_contract():
+    from cpa_core.domains.career_intelligence import exploration
+
     return {'version': 1, 'module': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             'task_context': hashlib.sha256(Path(__file__).with_name('task_context.py').read_bytes()).hexdigest(),
             'resume_message_transport': {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
                                          for name in ('task_packet.py','scoped_invoke.py')},
-            'delegation_helpers': hashlib.sha256((Path(__file__).parent.parent/'career_exploration.py').read_bytes()).hexdigest(),
+            'delegation_helpers': hashlib.sha256(Path(exploration.__file__).read_bytes()).hexdigest(),
+            'delegation_adapter': hashlib.sha256((Path(__file__).parent.parent/'career_exploration.py').read_bytes()).hexdigest(),
             'evidence_projection': hashlib.sha256(Path(__file__).with_name('task_evidence_projection.py').read_bytes()).hexdigest()}
 
 

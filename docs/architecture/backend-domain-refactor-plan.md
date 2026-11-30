@@ -334,6 +334,62 @@ backend/
 - **复用**：延续 [ADR-0004](../adr/0004-graph-as-main-agent-capability.md)、公共分区及个人图的当前原生驱动 Cypher 参数、事务与来源边界，不开放任意查询或变更信任等级。对照 [Neo4j 5 参数文档](https://neo4j.com/docs/cypher-manual/5/syntax/parameters/) 与 [驱动事务](https://neo4j.com/docs/python-manual/current/transactions/)；Harness `ce7073d512`（MIT）文件/工具接线不变，本阶段只迁星途图谱业务实现。
 - **验收**：不接入日常 Neo4j；在 D 盘 QA 目录下使用与默认部署同版的专用 Neo4j 5.18.0，仅 loopback 独立 Bolt 端口，隔离 MySQL/Redis 合成账号及图数据。真实页面须显示同一岗位、技能、课程和刷新后的结果；公共技能查询核对来源标记并排除私有/旧标签，混合候选检查真实 MySQL/Neo4j 结果和向量通道的诚实状态。无真实向量召回证据不记向量通过。冻结 257 条路由不变，关闭并回收阶段专用资产后再进入 M5。
 
+#### M5 · 职业情报域（当前 Goal）
+
+基线 `9004ba13`。在隔离真实 Flask 和 `cpa-xingtu@2212a11` 上用 browser-use CLI 确认：学生登录后默认进入 `/app/student/career-analysis`，由 `GET /api/career/landscape` 渲染职业舆图；点选合成方向后通过 `GET /api/career/insights/<role>` 看到「质量规则」，页面明确无可信薪资和地区排行；点击「把这个方向变成一次尝试」进入 `view=exploration`，请求本人 `GET /api/career/explorations`。旧运营市场字段仅有冷启动资料，无地区/时间/样本/审核四项权威证据；不能通过分域恢复薪资、需求、行业排行或伪造招聘。实际招聘入口继续用既有发布目录及撤回门禁。
+
+**当前浏览器、状态和数据流**：
+
+```mermaid
+flowchart LR
+  Vue[原职业舆图和地区选择] --> Read["原 landscape / insights / explore"]
+  Read --> Catalog[MySQL 职业目录与 Redis 缓存]
+  Read --> Market[结构可用；市场证据不足]
+  Vue -->|本人明确点击| Explore[原探索工作区]
+  Explore --> Scope[Flask Principal / CSRF]
+  Scope --> Draft[MySQL 本人草稿、轮次与来源]
+  Scope --> Outbox[原 Agent run + outbox]
+  Outbox --> Worker[原 Celery worker 和配置的真实 provider]
+  Worker --> Turn[原探索分析结果、证据及状态]
+  Turn --> Explore
+  Draft --> Explore
+```
+
+**目标处理链，不替换浏览器页面、工作器或 Harness**：
+
+```mermaid
+flowchart LR
+  Flask[原 Flask endpoint 与授权] --> Wiring[宿主 services 适配]
+  Wiring --> Core[cpa_core.domains.career_intelligence]
+  Core --> Directory[职业和行业目录 / 区域市场门禁 / 兴趣关键词 / 方向推断]
+  Core --> Exploration[本人探索事务、候选和来源投影、计划复盘领域规则]
+  Core --> Analysis[分析证据协议、定位与专属提示词]
+  Wiring --> Dependencies[注入原 MySQL / Redis / 图与向量 / 资源、计划和模型客户端]
+  Runtime[原任务、outbox、worker 与运行时] --> Wiring
+  Publication[原发布岗位渠道] --> Flask
+```
+
+**相对 M4 目录变更**：
+
+```text
+domains/cpa-core/cpa_core/domains/career_intelligence/    [新增可独立导入域]
+├── catalogue.py                                        [从 career.py 迁入职业目录、查询与市场边界]
+├── role_inference.py                                   [迁入方向推断，注入存储客户端]
+├── exploration.py                                      [迁入本人探索业务和 SQL；外部能力由宿主注入]
+├── positioning.py、analysis_policy.py                   [迁入探索定位、指令、结果校验和去重]
+└── assets/prompts/                                      [迁入探索专属提示词，逐项核对运行文本]
+backend/
+├── app/api/{career,career_exploration,favorites}.py      [保留原入口；目录和市场卡改为转调]
+├── app/services/{career_exploration,career_positioning,career_role_inference}.py
+│                                                         [原入口兼容、连接真实依赖]
+├── app/services/career_exploration_analysis.py           [保留 run/outbox/lease/真实读取与结果落库接线]
+└── app/services/agent_runtime/student_task.py            [只改发布指纹所跟踪的探索实现文件]
+cpa-xingtu/                                             [复用原版组件、样式、表单、路由；不改前端]
+```
+
+- **边界与顺序**：① 目录、地域市场门禁及方向推断先脱离 Flask；保持冷启动来源状态、当前缓存键、区分两类入口（兴趣短词与技能输入）和已发布岗位准入。② 迁探索读写与提示词；宿主继续负责本人认证、公共 JD 审核/发布、已确认简历读取、会话、计划、证据读取、模型与事务适配。③ 保留 Celery/outbox、原授权和任务版本门禁；发布指纹跟踪迁移后的真实文件及提示词，不能混跑新旧 API/worker 或让旧的在途任务绕过版本检查；未来上线须先处理在途任务并同步切换。Harness `ce7073d512`（MIT）不变，复用既有 [Celery 任务与重试](https://docs.celeryq.dev/en/stable/userguide/tasks.html) 和 [Pydantic 模型校验](https://docs.pydantic.dev/latest/concepts/models/) 能力，无新平台实现。
+- **验收和未知**：在隔离 MySQL/Redis 和独立 Playwright MCP 从原舆图选方向，核对详情、明确的地区市场不可用、进入探索后比较两条目录方向并保存、刷新同一个 owner 草稿。真实 worker 与 provider 可用时从页面提交一条不带真实个人数据的分析，追踪同一个 run/turn、来源和结果，再刷新重读，不冒充经核验市场或学生能力结论。若依赖实际拒绝，核对同一权威任务及页面展示的状态，分别说明未完成的成功路径，不使用假模型或假结果。知识图谱、通用职业导航报告和学习中心不迁；预期无需 schema 迁移，冻结路由 257 不变。
+
 每个域的标准目录模板（保持极简扁平，不套娃）：
 ```text
 domains/<domain_name>/

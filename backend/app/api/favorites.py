@@ -10,6 +10,8 @@ import json
 import re
 from flask import request, jsonify
 
+from cpa_core.domains.career_intelligence.catalogue import role_market_payload
+
 from . import favorites_bp
 from ._helpers import ScopeError, parse_json_field, resolve_request_scope, safe_error, scope_error_response
 from ..repositories.favorites_repo import favorites_repo, SavedJobPublicationError
@@ -209,61 +211,11 @@ def remove_target_role(role: str):
         return jsonify(safe_error("移除目标职业", e)), 500
 
 
-_UNAVAILABLE_MARKET_FIELDS = [
-    "salaryRange", "medianSalary", "demandLevel", "demandCount", "hotCities",
-    "industries", "sampleJobs", "trendNote", "referenceMatch",
-]
-
-
-def _role_catalogue_card(role: str, insight: dict) -> dict:
-    """Only directory facts: neither raw jobs nor seed are reviewed market evidence."""
-    skill_tags = parse_json_field(insight.get('core_skills')) or []
-
-    return {
-        "role": role,
-        "salaryRange": "—",
-        "medianSalary": None,
-        "demandLevel": None,
-        "demandCount": None,
-        "hotCities": [],
-        "industries": [],
-        "skillTags": skill_tags if isinstance(skill_tags, list) else [],
-        "sampleJobs": [],
-        "trendNote": "",
-        "referenceMatch": None,
-        # The current FE mapper unwraps data, so keep the status with the card
-        # as well as on the envelope for a future no-mock-fallback adapter.
-        "marketDataStatus": "unverified_seed",
-        "unavailableFields": list(_UNAVAILABLE_MARKET_FIELDS),
-    }
-
-
 @favorites_bp.route('/target-role-market/<role>', methods=['GET'])
 def get_role_market(role: str):
     """Return a direction card, never source-free market statistics."""
     try:
         insight = favorites_repo.get_role_insight(role)
-        if not insight:
-            return jsonify({
-                "success": True,
-                "status": "no_result",
-                "data": None,
-                "message": f"暂无岗位 {role} 的职业方向资料",
-            })
-
-        payload = _role_catalogue_card(role, insight)
-        return jsonify({
-            "success": True,
-            "status": "partial",
-            "market_data_status": "unverified_seed",
-            "source_coverage": {
-                "career_insights": "available",
-                "market_claims": "unverified_seed",
-            },
-            "unavailable_fields": list(_UNAVAILABLE_MARKET_FIELDS),
-            "next_action": "await_verified_market_source",
-            "data": payload,
-        })
-
+        return jsonify(role_market_payload(role, insight, parse_json_field=parse_json_field))
     except Exception as e:
         return jsonify(safe_error("获取职业市场信息", e)), 500
