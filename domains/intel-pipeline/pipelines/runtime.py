@@ -15,6 +15,7 @@ from processors.fact_extractor import FactExtractor
 from processors.gold_aggregator import GoldAggregator
 from processors.graph_projector import GraphProjector
 from processors.normalizer import TaxonomyNormalizer
+from processors.project_ranker import ProjectRanker
 from processors.query_planner import QueryPlanner
 from processors.taxonomy_curator import TaxonomyCurator
 from storage.bronze_store import BronzeStore
@@ -46,8 +47,54 @@ class IntelRuntime:
         self.deduplicator = FactDeduplicator()
         self.aggregator = GoldAggregator(self.silver, self.gold, self.taxonomy)
         self.projector = GraphProjector(self.silver, self.graph, self.taxonomy)
+        self.project_ranker = ProjectRanker()
         self.planner = QueryPlanner(self.taxonomy, self.targets)
         self.web_search = WebSearchCollector(self.config)
+
+    def rank_projects(
+        self,
+        *,
+        skill: str = "",
+        difficulty: str = "",
+        keyword: str = "",
+        max_hours: int | None = None,
+        missing_skills: list[str] | None = None,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        skill_node = self.taxonomy.resolve_alias(EntityType.SKILL, skill) if skill.strip() else None
+        raw = self.silver.search_projects(
+            skill_id=skill_node.entity_id if skill_node else None,
+            difficulty=difficulty.strip().lower() or None,
+            keyword=keyword.strip() or None,
+            max_hours=max_hours,
+            limit=max(limit * 3, 30),
+        )
+        missing_ids: list[str] = []
+        for term in missing_skills or []:
+            node = self.taxonomy.resolve_alias(EntityType.SKILL, term)
+            if node is not None:
+                missing_ids.append(node.entity_id)
+        ranked = self.project_ranker.rank_for_skill_gaps(
+            raw,
+            missing_skill_ids=missing_ids or None,
+            max_hours=max_hours,
+        )
+        return [
+            {
+                "rank_score": score,
+                "name": p.name,
+                "repo_url": p.repo_url,
+                "stars": p.stars,
+                "language": p.language,
+                "difficulty": p.difficulty,
+                "est_hours": p.est_hours,
+                "anti_template_score": p.anti_template_score,
+                "weekend_buildable": p.weekend_buildable,
+                "skills": p.skill_names,
+                "description": p.description,
+            }
+            for score, p in ranked[:limit]
+        ]
 
     def load_sources_yaml(self) -> dict[str, Any]:
         path = self.config.sources_config_path

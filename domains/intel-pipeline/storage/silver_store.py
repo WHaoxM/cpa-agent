@@ -21,10 +21,10 @@ class SilverStore:
                 INSERT INTO intel_job_postings (
                     job_id, doc_id, title, company, role_family_id, role_family_name,
                     region_id, region_name, salary_min_k, salary_max_k, salary_currency,
-                    experience_level, skill_ids_json, skill_names_json, raw_skills_json,
+                    experience_level, stage_tags_json, skill_ids_json, skill_names_json, raw_skills_json,
                     summary, source_name, source_url, extractor,
                     published_at, last_seen_at, expires_at, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id) DO UPDATE SET
                     title = excluded.title,
                     role_family_id = excluded.role_family_id,
@@ -33,6 +33,7 @@ class SilverStore:
                     region_name = excluded.region_name,
                     salary_min_k = COALESCE(excluded.salary_min_k, intel_job_postings.salary_min_k),
                     salary_max_k = COALESCE(excluded.salary_max_k, intel_job_postings.salary_max_k),
+                    stage_tags_json = excluded.stage_tags_json,
                     skill_ids_json = excluded.skill_ids_json,
                     skill_names_json = excluded.skill_names_json,
                     raw_skills_json = excluded.raw_skills_json,
@@ -54,6 +55,7 @@ class SilverStore:
                     job.salary_max_k,
                     job.salary_currency,
                     job.experience_level,
+                    json.dumps(job.stage_tags, ensure_ascii=False),
                     json.dumps(job.skill_ids, ensure_ascii=False),
                     json.dumps(job.skill_names, ensure_ascii=False),
                     json.dumps(job.raw_skills, ensure_ascii=False),
@@ -83,6 +85,7 @@ class SilverStore:
         region_id: str | None = None,
         role_family_id: str | None = None,
         skill_id: str | None = None,
+        stage: str | None = None,
         keyword: str | None = None,
         only_active: bool = True,
         limit: int = 20,
@@ -100,6 +103,9 @@ class SilverStore:
         if skill_id:
             clauses.append("skill_ids_json LIKE ?")
             params.append(f'%"{skill_id}"%')
+        if stage:
+            clauses.append("stage_tags_json LIKE ?")
+            params.append(f'%"{stage.strip().lower()}"%')
         if keyword:
             clauses.append("(title LIKE ? OR company LIKE ? OR summary LIKE ? OR skill_names_json LIKE ?)")
             like = f"%{keyword}%"
@@ -142,6 +148,7 @@ class SilverStore:
             salary_max_k=r["salary_max_k"],
             salary_currency=r["salary_currency"],
             experience_level=r["experience_level"],
+            stage_tags=json.loads(r["stage_tags_json"] or "[]"),
             skill_ids=json.loads(r["skill_ids_json"] or "[]"),
             skill_names=json.loads(r["skill_names_json"] or "[]"),
             raw_skills=json.loads(r["raw_skills_json"] or "[]"),
@@ -240,14 +247,16 @@ class SilverStore:
                 """
                 INSERT INTO intel_learning_projects (
                     project_id, doc_id, repo_url, name, description, language,
-                    stars, difficulty, est_hours, skill_ids_json, skill_names_json,
-                    topics_json, source_name, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    stars, difficulty, est_hours, anti_template_score, weekend_buildable,
+                    skill_ids_json, skill_names_json, topics_json, source_name, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(repo_url) DO UPDATE SET
                     description = excluded.description,
                     stars = excluded.stars,
                     difficulty = excluded.difficulty,
                     est_hours = excluded.est_hours,
+                    anti_template_score = excluded.anti_template_score,
+                    weekend_buildable = excluded.weekend_buildable,
                     skill_ids_json = excluded.skill_ids_json,
                     skill_names_json = excluded.skill_names_json,
                     topics_json = excluded.topics_json,
@@ -263,6 +272,8 @@ class SilverStore:
                     project.stars,
                     project.difficulty,
                     project.est_hours,
+                    project.anti_template_score,
+                    1 if project.weekend_buildable else 0,
                     json.dumps(project.skill_ids, ensure_ascii=False),
                     json.dumps(project.skill_names, ensure_ascii=False),
                     json.dumps(project.topics, ensure_ascii=False),
@@ -277,6 +288,7 @@ class SilverStore:
         skill_id: str | None = None,
         difficulty: str | None = None,
         keyword: str | None = None,
+        max_hours: int | None = None,
         limit: int = 15,
     ) -> list[LearningProject]:
         clauses: list[str] = []
@@ -287,6 +299,9 @@ class SilverStore:
         if difficulty:
             clauses.append("difficulty = ?")
             params.append(difficulty)
+        if max_hours is not None and max_hours > 0:
+            clauses.append("est_hours <= ?")
+            params.append(max_hours)
         if keyword:
             clauses.append("(name LIKE ? OR description LIKE ? OR topics_json LIKE ?)")
             like = f"%{keyword}%"
@@ -307,6 +322,8 @@ class SilverStore:
                 stars=int(r["stars"]),
                 difficulty=r["difficulty"],
                 est_hours=int(r["est_hours"]),
+                anti_template_score=float(r["anti_template_score"]),
+                weekend_buildable=bool(r["weekend_buildable"]),
                 skill_ids=json.loads(r["skill_ids_json"] or "[]"),
                 skill_names=json.loads(r["skill_names_json"] or "[]"),
                 topics=json.loads(r["topics_json"] or "[]"),

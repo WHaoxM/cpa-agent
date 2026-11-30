@@ -21,6 +21,7 @@ class JobPosting(BaseModel):
     salary_max_k: float | None = None
     salary_currency: str = "CNY"
     experience_level: str = ""
+    stage_tags: list[str] = Field(default_factory=list)  # intern | campus_grad | experienced
     skill_ids: list[str] = Field(default_factory=list)
     skill_names: list[str] = Field(default_factory=list)
     raw_skills: list[str] = Field(default_factory=list)
@@ -61,6 +62,8 @@ class LearningProject(BaseModel):
     stars: int = 0
     difficulty: Literal["beginner", "intermediate", "advanced"] = "intermediate"
     est_hours: int = 16
+    anti_template_score: float = 1.0
+    weekend_buildable: bool = False
     skill_ids: list[str] = Field(default_factory=list)
     skill_names: list[str] = Field(default_factory=list)
     topics: list[str] = Field(default_factory=list)

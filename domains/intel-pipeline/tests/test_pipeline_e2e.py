@@ -245,3 +245,68 @@ def test_dynamic_query_planner_and_data_gap_feedback_loop(runtime: IntelRuntime)
     runtime.targets.mark_fulfilled(job_plan.consumed_target_ids)
     assert not any(t.target_type == "job" for t in runtime.targets.list_pending())
 
+
+def test_stage_tags_and_anti_template_project_ranker(runtime: IntelRuntime) -> None:
+    JobIntelPipeline(runtime).process_documents(
+        [
+            RawDocument(
+                source_type=SourceType.TENCENT_CAREERS,
+                source_name="tencent_careers",
+                url="https://careers.tencent.com/intern/1",
+                title="2027届暑期实习生-AI大模型后端",
+                raw_text="深圳 暑期实习 Python FastAPI LLM",
+                raw_payload={"company": "腾讯", "location": "深圳"},
+            ),
+            RawDocument(
+                source_type=SourceType.TENCENT_CAREERS,
+                source_name="tencent_careers",
+                url="https://careers.tencent.com/senior/1",
+                title="资深后端架构师（5年以上）",
+                raw_text="深圳 社招 5年以上 Go Kubernetes",
+                raw_payload={"company": "腾讯", "location": "深圳"},
+            ),
+        ]
+    )
+    intern_jobs = runtime.silver.search_jobs(stage="intern")
+    assert len(intern_jobs) == 1
+    assert "intern" in intern_jobs[0].stage_tags
+
+    ProjectRadarPipeline(runtime).process_documents(
+        [
+            RawDocument(
+                source_type=SourceType.GITHUB_PROJECT,
+                source_name="github_projects",
+                url="https://github.com/example/ruoyi-mall-admin-template",
+                title="example/ruoyi-mall-admin-template",
+                raw_text="Generic ruoyi mall-admin CRUD template with Python",
+                raw_payload={
+                    "full_name": "example/ruoyi-mall-admin-template",
+                    "description": "Generic ruoyi mall-admin CRUD template with Python",
+                    "language": "Python",
+                    "stars": 9000,
+                    "topics": ["python", "admin-template"],
+                },
+            ),
+            RawDocument(
+                source_type=SourceType.GITHUB_PROJECT,
+                source_name="github_projects",
+                url="https://github.com/example/agent-eval-starter",
+                title="example/agent-eval-starter",
+                raw_text="Beginner starter for Python FastAPI LLM AI Agent",
+                raw_payload={
+                    "full_name": "example/agent-eval-starter",
+                    "description": "Beginner starter for Python FastAPI LLM AI Agent",
+                    "language": "Python",
+                    "stars": 1200,
+                    "topics": ["python", "fastapi", "llm", "agent"],
+                },
+            ),
+        ]
+    )
+    ranked = runtime.rank_projects(missing_skills=["Python", "FastAPI", "LLM"], max_hours=20, limit=5)
+    assert len(ranked) == 1
+    assert ranked[0]["name"] == "example/agent-eval-starter"
+    assert ranked[0]["weekend_buildable"] is True
+    assert ranked[0]["anti_template_score"] == 1.0
+
+

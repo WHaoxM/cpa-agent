@@ -209,6 +209,14 @@ class IntelDatabase:
     def _init_sqlite_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(_SQLITE_DDL)
+            job_cols = {r["name"] for r in conn.execute("PRAGMA table_info(intel_job_postings)").fetchall()}
+            if "stage_tags_json" not in job_cols:
+                conn.execute("ALTER TABLE intel_job_postings ADD COLUMN stage_tags_json TEXT NOT NULL DEFAULT '[]'")
+            proj_cols = {r["name"] for r in conn.execute("PRAGMA table_info(intel_learning_projects)").fetchall()}
+            if "anti_template_score" not in proj_cols:
+                conn.execute("ALTER TABLE intel_learning_projects ADD COLUMN anti_template_score REAL NOT NULL DEFAULT 1.0")
+            if "weekend_buildable" not in proj_cols:
+                conn.execute("ALTER TABLE intel_learning_projects ADD COLUMN weekend_buildable INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

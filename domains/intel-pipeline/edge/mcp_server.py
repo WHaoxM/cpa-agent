@@ -43,10 +43,11 @@ def build_mcp_server(runtime: IntelRuntime | None = None) -> _MCPServer:
         region: str = "",
         role: str = "",
         skill: str = "",
+        stage: str = "",
         keyword: str = "",
         limit: int = 10,
     ) -> str:
-        """Search active (non-expired) job postings in Silver store by region, role family, skill, or keyword."""
+        """Search active (non-expired) job postings in Silver store by region, role, skill, stage (intern|campus_grad|experienced), or keyword."""
         region_id = rt.normalizer.normalize_region(region).entity_id if region.strip() else None
         role_id = rt.normalizer.normalize_role(role).entity_id if role.strip() else None
         skill_node = rt.taxonomy.resolve_alias(EntityType.SKILL, skill) if skill.strip() else None
@@ -56,6 +57,7 @@ def build_mcp_server(runtime: IntelRuntime | None = None) -> _MCPServer:
             region_id=region_id,
             role_family_id=role_id,
             skill_id=skill_id,
+            stage=stage.strip().lower() or None,
             keyword=keyword.strip() or None,
             only_active=True,
             limit=max(1, min(limit, 30)),
@@ -66,6 +68,7 @@ def build_mcp_server(runtime: IntelRuntime | None = None) -> _MCPServer:
                 "region_id": region_id,
                 "role_family_id": role_id,
                 "skill_id": skill_id,
+                "stage": stage.strip().lower() or None,
                 "keyword": keyword.strip() or None,
             },
             "jobs": [
@@ -75,6 +78,7 @@ def build_mcp_server(runtime: IntelRuntime | None = None) -> _MCPServer:
                     "company": j.company,
                     "region": j.region_name,
                     "role": j.role_family_name,
+                    "stage_tags": j.stage_tags,
                     "salary_k": [j.salary_min_k, j.salary_max_k] if j.salary_min_k is not None else None,
                     "skills": j.skill_names,
                     "source_name": j.source_name,
@@ -97,38 +101,24 @@ def build_mcp_server(runtime: IntelRuntime | None = None) -> _MCPServer:
         skill: str = "",
         difficulty: str = "",
         keyword: str = "",
+        max_hours: int = 0,
+        missing_skills: str = "",
         limit: int = 8,
     ) -> str:
-        """Find hands-on GitHub practice projects filtered by normalized skill, difficulty, or keyword."""
-        skill_node = rt.taxonomy.resolve_alias(EntityType.SKILL, skill) if skill.strip() else None
-        skill_id = skill_node.entity_id if skill_node else None
-        diff = difficulty.strip().lower() or None
-        if diff not in (None, "beginner", "intermediate", "advanced"):
-            diff = None
-
-        projects = rt.silver.search_projects(
-            skill_id=skill_id,
+        """Find anti-template hands-on GitHub practice projects ranked by skill-gap coverage per hour."""
+        diff = difficulty.strip().lower()
+        if diff not in ("", "beginner", "intermediate", "advanced"):
+            diff = ""
+        gap_terms = [s.strip() for s in missing_skills.split(",") if s.strip()] if missing_skills else []
+        projects = rt.rank_projects(
+            skill=skill,
             difficulty=diff,
-            keyword=keyword.strip() or None,
+            keyword=keyword,
+            max_hours=max_hours if max_hours > 0 else None,
+            missing_skills=gap_terms or None,
             limit=max(1, min(limit, 25)),
         )
-        payload = {
-            "count": len(projects),
-            "projects": [
-                {
-                    "name": p.name,
-                    "repo_url": p.repo_url,
-                    "stars": p.stars,
-                    "language": p.language,
-                    "difficulty": p.difficulty,
-                    "est_hours": p.est_hours,
-                    "skills": p.skill_names,
-                    "description": p.description,
-                }
-                for p in projects
-            ],
-        }
-        return json.dumps(payload, ensure_ascii=False, indent=2)
+        return json.dumps({"count": len(projects), "projects": projects}, ensure_ascii=False, indent=2)
 
     @mcp.tool()
     async def intel_live_search(query: str, max_results: int = 5) -> str:

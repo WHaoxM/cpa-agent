@@ -67,6 +67,7 @@ class FactExtractor:
             salary_min_k=sal_min,
             salary_max_k=sal_max,
             salary_currency=currency,
+            stage_tags=_extract_stage_tags(f"{title} {doc.raw_text[:400]}"),
             skill_ids=norm_skills.matched_ids,
             skill_names=norm_skills.matched_names,
             raw_skills=norm_skills.unmatched_terms,
@@ -132,7 +133,9 @@ class FactExtractor:
             source_name=doc.source_name,
         )
 
-        difficulty, est_hours = _estimate_project_difficulty(f"{full_name} {desc}", stars)
+        combined_proj = f"{full_name} {desc} {' '.join(topics)}"
+        difficulty, est_hours = _estimate_project_difficulty(combined_proj, stars)
+        anti_template_score = _score_anti_template(combined_proj)
         project_id = "proj_" + hashlib.sha256(doc.url.encode("utf-8")).hexdigest()[:16]
         return LearningProject(
             project_id=project_id,
@@ -144,6 +147,8 @@ class FactExtractor:
             stars=stars,
             difficulty=difficulty,
             est_hours=est_hours,
+            anti_template_score=anti_template_score,
+            weekend_buildable=(est_hours <= 20),
             skill_ids=norm_skills.matched_ids,
             skill_names=norm_skills.matched_names,
             topics=topics[:12],
@@ -183,6 +188,31 @@ def _classify_sentiment(text: str) -> str:
     if neg > pos:
         return "negative"
     return "neutral"
+
+
+def _extract_stage_tags(text: str) -> list[str]:
+    low = text.lower()
+    tags: list[str] = []
+    if any(w in low for w in ("实习", "intern", "暑期实习", "日常实习")):
+        tags.append("intern")
+    if any(w in low for w in ("校招", "应届", "秋招", "春招", "new grad", "graduate", "2026届", "2027届")):
+        tags.append("campus_grad")
+    if not tags or any(w in low for w in ("社招", "senior", "staff", "资深", "3年以上", "5年以上")):
+        if "experienced" not in tags:
+            tags.append("experienced")
+    return tags
+
+
+def _score_anti_template(text: str) -> float:
+    low = text.lower()
+    template_penalties = (
+        "ruoyi", "admin-template", "vue-admin", "crud-demo", "mall-admin",
+        "后台管理模板", "商城管理系统", "图书管理系统", "学生管理系统",
+    )
+    hits = sum(1 for kw in template_penalties if kw in low)
+    if hits == 0:
+        return 1.0
+    return max(0.15, round(1.0 - 0.45 * hits, 2))
 
 
 def _estimate_project_difficulty(text: str, stars: int) -> tuple[str, int]:
