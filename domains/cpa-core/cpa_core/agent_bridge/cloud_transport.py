@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from secrets import compare_digest
 from urllib.parse import urlsplit
 
 from cpa_platform.auth_context import RequestScope
+
+from .learning_records import LEARNING_PROGRESS_URI
 
 APP_ID = "cpa_learning_progress"
 TENANT = "cpa"
@@ -19,6 +22,8 @@ _SECRET = re.compile(r"[A-Za-z0-9_-]{43,128}")
 _THREAD_PATH = re.compile(r"/v1/threads/thr_[a-f0-9]{16}")
 _EVENTS_PATH = re.compile(r"/v1/threads/thr_[a-f0-9]{16}/events")
 _TURN_PATH = re.compile(r"/v1/threads/thr_[a-f0-9]{16}/turns(?:/stream)?")
+_DURABLE_READ_PATH = "/cpa/durable/learning-progress"
+_RUN = re.compile(r"run_[a-f0-9]{32}")
 
 
 class CloudPilotUnavailable(RuntimeError):
@@ -33,6 +38,9 @@ def _require_token(token: str) -> None:
 def create_private_cloud_edge(runtime, *, token: str):
     """Expose only the native pilot paths to the trusted Flask process."""
     from edge.http_api import create_http_app
+    from contracts import ActorScope
+    from services.tools import ToolContext
+    from starlette.requests import Request
     from starlette.responses import JSONResponse
 
     _require_token(token)
@@ -53,6 +61,47 @@ def create_private_cloud_edge(runtime, *, token: str):
             await JSONResponse({"detail": "Trusted CPA request required."}, status_code=401)(scope, receive, send)
             return
         path, method = scope["path"], scope["method"]
+        if method == "POST" and path == _DURABLE_READ_PATH:
+            # Execute the existing native tool without a new model turn. Flask
+            # supplies the actor only after checking its current worker claim.
+            lengths = [value for key, value in headers if key.lower() == b"content-length"]
+            if (len(lengths) != 1 or len(lengths[0]) > 4 or not lengths[0].isdigit()
+                    or not 1 <= int(lengths[0]) <= 4096):
+                await JSONResponse({"detail": "Invalid read request."}, status_code=400)(scope, receive, send)
+                return
+            try:
+                body = await Request(scope, receive).json()
+            except (ValueError, UnicodeError):
+                body = None
+            if (not isinstance(body, dict) or set(body) != {"run_id", "arguments"}
+                    or not isinstance(body["run_id"], str) or not _RUN.fullmatch(body["run_id"])
+                    or not isinstance(body["arguments"], dict)):
+                await JSONResponse({"detail": "Invalid read request."}, status_code=400)(scope, receive, send)
+                return
+            run_id = body["run_id"]
+            result = await runtime.tools.execute(
+                call_id=run_id, tool_name=TOOL,
+                ctx=ToolContext(actor=ActorScope(tenant_id=TENANT, user_id=owner, role="user"),
+                                thread_id=run_id, turn_id=run_id),
+                arguments=body["arguments"],
+            )
+            # Use the native model-facing projection only. This private route
+            # has no browser egress and never exposes files or internal cards.
+            if result.truncated or result.spilled_file_id:
+                payload = {
+                    "success": False, "status": "unavailable",
+                    "message": "学习记录超出本次读取预算，未返回不完整资料",
+                    "continuation": "用相同 offset 将 limit 降至 1 后重读，或改用 overview 查看记录数量。",
+                }
+            else:
+                try:
+                    payload = json.loads(result.model_view)
+                except ValueError:
+                    payload = None
+                if not isinstance(payload, dict) or type(payload.get("success")) is not bool:
+                    payload = {"success": False, "status": "failed", "message": "当前业务资料暂时无法读取"}
+            await JSONResponse(payload)(scope, receive, send)
+            return
         allowed = (
             method == "POST" and (path == "/v1/threads" or _TURN_PATH.fullmatch(path))
             or method == "GET" and (_THREAD_PATH.fullmatch(path) or _EVENTS_PATH.fullmatch(path))
@@ -89,6 +138,29 @@ class LearningCloudClient:
         self.origin = origin.rstrip("/")
         self.owner_key = f"{TENANT}:{scope.student_id}"
         self.headers = {"Authorization": "Bearer " + token, "X-CPA-Student-Id": scope.student_id}
+
+    def read_for_durable_run(self, *, run_id: str, section: str, offset: int, limit: int) -> dict:
+        """Return one native tool page to the caller's original worker envelope."""
+        import httpx
+
+        if not _RUN.fullmatch(run_id):
+            raise CloudPilotUnavailable("候选资料读取缺少有效的任务引用")
+        try:
+            with httpx.Client(base_url=self.origin, headers=self.headers, trust_env=False,
+                              follow_redirects=False, timeout=httpx.Timeout(12, connect=3)) as http:
+                response = http.post(_DURABLE_READ_PATH, json={
+                    "run_id": run_id, "arguments": {"section": section, "offset": offset, "limit": limit},
+                })
+                response.raise_for_status()
+                payload = response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            raise CloudPilotUnavailable("候选学习资料读取暂不可用；未自动重试") from error
+        if (not isinstance(payload, dict) or type(payload.get("success")) is not bool
+                or (payload["success"] and (payload.get("uri") != LEARNING_PROGRESS_URI
+                                            or payload.get("status") != "recorded"
+                                            or not isinstance(payload.get("version"), str)))):
+            raise CloudPilotUnavailable("候选学习资料来源未通过核验")
+        return payload
 
     def ask(self, *, thread_id: str | None, message: str, idempotency_key: str) -> tuple[str, dict]:
         import httpx
