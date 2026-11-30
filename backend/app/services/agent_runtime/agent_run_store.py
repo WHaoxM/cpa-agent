@@ -2887,6 +2887,20 @@ class AgentRunRepository:
         version = int(run["current_plan_version"] or 0)
         return self._plan_view(conn, run_id=run["run_id"], plan_version=version) if version else None
 
+    def latest_resume_event_seq(self, run_id: str, *, student_id: str, claim_token: str) -> int:
+        """Bind this claim to its durable resume generation, not a delivery attempt."""
+        run_id = _run_id_value(run_id)
+        student_id = _owner_value(student_id, field="student_id")
+        with self._utc_transaction() as conn:
+            # Read before any later pause/resume can replace this claim and
+            # give a stale worker the new driver's checkpoint namespace.
+            self._assert_current_claim(conn, run_id, claim_token)
+            return int(conn.execute(text("""
+                SELECT COALESCE(MAX(event_seq), 0)
+                FROM agent_run_event
+                WHERE run_id=:run_id AND student_id=:student_id AND event_type='run.resumed'
+            """), {"run_id": run_id, "student_id": student_id}).scalar_one())
+
     def get_input_snapshot_for_owner(self, run_id: str, *, student_id: str) -> Dict[str, Any]:
         """Read the durable input only for the owner, separately from status/event views."""
         run_id = _run_id_value(run_id)

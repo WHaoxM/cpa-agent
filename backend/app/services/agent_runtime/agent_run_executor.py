@@ -127,12 +127,16 @@ class AgentRunExecutor:
                 run_id, student_id=claimed_student_id,
             )
             current_contract = self._task_contract(current_run)
+            resume_seq = self.repository.latest_resume_event_seq(
+                run_id, student_id=claimed_student_id, claim_token=claim_token,
+            )
             with self._durable_checkpointer() as checkpointer:
                 graph = self._build_graph(checkpointer, run_id, student_id, claim_token)
                 config = {"configurable": {"thread_id": _checkpoint_thread_id(
                     run_id,
                     student_id,
                     contract_revision=(current_contract.revision if current_contract else None),
+                    resume_event_seq=resume_seq,
                 )}}
                 state = graph.get_state(config)
                 if state.values:
@@ -2033,13 +2037,15 @@ def _checkpoint_thread_id(
     student_id: str,
     *,
     contract_revision: Optional[int] = None,
+    resume_event_seq: int = 0,
 ) -> str:
-    """Keep prior revision checkpoints immutable and start a fresh graph per replan.
+    """Keep closed revision/safe-pause checkpoints immutable.
 
     Revision 1 retains the legacy identifier so in-flight and resumable runs
-    created before this change continue using their existing checkpoint. A
-    later user-approved contract revision gets a distinct checkpoint thread;
-    the old completed graph state therefore cannot short-circuit the new plan.
+    without a resume event keep their existing checkpoint. A later contract
+    revision or durable run.resumed event gets a separate driver thread.
+    Starting that driver never replans an already persisted MySQL plan or
+    reopens a completed step. Retries of the same dispatch keep the same key.
     """
     if contract_revision is not None and (
         type(contract_revision) is not int or contract_revision < 1
@@ -2048,6 +2054,10 @@ def _checkpoint_thread_id(
     scope = student_id + "\0" + run_id
     if contract_revision is not None and contract_revision > 1:
         scope += "\0contract_revision\0" + str(contract_revision)
+    if type(resume_event_seq) is not int or resume_event_seq < 0:
+        raise ValueError("resume_event_seq must be a nonnegative integer")
+    if resume_event_seq:
+        scope += "\0resume_event\0" + str(resume_event_seq)
     return "agent_run_" + hashlib.sha256(
         scope.encode("utf-8"),
     ).hexdigest()
