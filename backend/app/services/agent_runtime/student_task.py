@@ -9,6 +9,30 @@ from sqlalchemy import text
 from .task_context import TaskContextStore, TaskContextConflict, decode, digest
 
 
+CONTINUE_DOCUMENT_MESSAGE = '继续读取这份材料，沿上次保存的位置继续；只分析本次实际读取的部分。'
+
+
+def can_continue_focused_document(context):
+    """Recognize the existing button's single-file continuation receipt."""
+    focus = context.get('focus') or []
+    result = context.get('latest_result') or {}
+    receipts = result.get('continuation') or []
+    reads = context.get('document_reads') or []
+    if (context.get('composer_files') or len(focus) != 1
+            or not focus[0].get('file_id') or focus[0].get('status') != 'ready'
+            or result.get('agent') != 'resume_preparation' or result.get('state') != 'partial'
+            or len(receipts) != 1 or len(reads) != 1):
+        return False
+    cursor, read = receipts[0], reads[0]
+    offset = cursor.get('next_offset')
+    return (cursor.get('file_id') == focus[0]['file_id'] == read.get('file_id')
+            and cursor.get('version') == read.get('version')
+            and isinstance(cursor.get('version'), str)
+            and type(offset) is int and offset == read.get('next_offset')
+            and type(read.get('window_start')) is int and 0 <= read['window_start'] < offset
+            and read.get('complete') is False)
+
+
 def release_contract():
     from cpa_core.domains.career_intelligence import exploration
 
@@ -78,21 +102,28 @@ def run_step(*, mysql, snapshot, run_id, owner, session_id, repository, claim_to
         raise TaskContextConflict('当前任务已改变，未读取旧任务资料')
     focus = context.get('focus') or []
     files = [r for r in focus if r.get('file_id')]
-    sources = _lead_sources(mysql, owner)
-    catalogue = [c['role_name'] for c in sources['candidates']]
     previous = context.get('latest_result') or {}
     # Reading checkpoints belong to the task, not to whichever business agent
     # happened to answer last. Older tasks still recover their last receipt.
     previous = {**previous, 'document_reads': context.get('document_reads') or previous.get('document_reads') or []}
-    recent_discussion = _recent(mysql, session_id, owner)
-    decision = task_lead_decide(snapshot['message'], {'catalogue': catalogue,
-        'materials': [{'name': r['name'], 'status': r['status']} for r in focus],
-        'previous_agent': previous.get('agent'), 'current_question': previous.get('question'),
-        'compared_roles': previous.get('compared_roles', []),
-        'has_confirmed_resume': bool(sources.get('facts', {}).get('resume_version')),
-        'has_plan': bool(previous.get('round_id')),
-        'has_unread_material': any(not r.get('complete') for r in previous['document_reads']) or bool(previous.get('continuation')),
-        'recent_discussion': recent_discussion})
+    if snapshot['message'] == CONTINUE_DOCUMENT_MESSAGE and len(focus) <= 1:
+        if not can_continue_focused_document(context):
+            raise TaskContextConflict('原材料没有可核验的续读位置，不会从头重复读取')
+        sources, recent_discussion = {}, {}
+        decision = {'agent': 'resume_preparation', 'goal_summary': '从本人材料上次位置继续读取',
+                    'compared_roles': [], 'document_action': 'continue'}
+    else:
+        sources = _lead_sources(mysql, owner)
+        catalogue = [c['role_name'] for c in sources['candidates']]
+        recent_discussion = _recent(mysql, session_id, owner)
+        decision = task_lead_decide(snapshot['message'], {'catalogue': catalogue,
+            'materials': [{'name': r['name'], 'status': r['status']} for r in focus],
+            'previous_agent': previous.get('agent'), 'current_question': previous.get('question'),
+            'compared_roles': previous.get('compared_roles', []),
+            'has_confirmed_resume': bool(sources.get('facts', {}).get('resume_version')),
+            'has_plan': bool(previous.get('round_id')),
+            'has_unread_material': any(not r.get('complete') for r in previous['document_reads']) or bool(previous.get('continuation')),
+            'recent_discussion': recent_discussion})
     result = dict(decision)
     repository.record_business_delegation(run_id, student_id=owner, claim_token=claim_token, agent=decision['agent'])
     if decision['agent'] == 'clarify':
@@ -349,6 +380,11 @@ def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repos
             # second model must not invent semantic reasons to veto students.
             packet=replace(packet,goal=goal+'\n上一份候选未通过交付边界：直接交付本次实际读取的答复，不能让学生等候一个没有运行的后续过程；不得称学生提交的材料已核验。只依据原文及学生后来的纠正，保留未知。')
     material['discussion_context']['answer_validation_retries'] = attempt
+    if output.get('candidate_step') and material['state'] == 'partial':
+        notice = '本轮仅使用实际读取的正文片段，不代表已读全文。'
+        if positions:
+            notice += '后续仍有未读正文，可从上次位置继续。'
+        output = {**output, 'reply': notice + '\n\n' + output['reply']}
     return output, material
 
 

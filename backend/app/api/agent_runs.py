@@ -452,7 +452,7 @@ def control_agent_run(run_id: str):
         return _store_error_response(exc)
 
 
-def _assert_current_task_context(repository, run: dict, *, student_id: str) -> None:
+def _assert_current_task_context(repository, run: dict, *, student_id: str) -> dict:
     """Bind free-text control to the session's current/last Agent task id."""
     from ..services.agent_runtime.task_context import TaskContextStore
 
@@ -460,6 +460,7 @@ def _assert_current_task_context(repository, run: dict, *, student_id: str) -> N
     current = context.get("active_run_id") or context.get("last_run_id")
     if current != run["run_id"]:
         raise AgentRunConflict("follow-up does not target this session's current task")
+    return context
 
 
 def _project_followup_model_usage(ledger: Any) -> dict:
@@ -708,7 +709,7 @@ def followup_agent_run(run_id: str):
     try:
         repository = get_agent_run_repository()
         run = repository.get_for_owner(run_id, student_id=scope.student_id)
-        _assert_current_task_context(repository, run, student_id=scope.student_id)
+        task_context = _assert_current_task_context(repository, run, student_id=scope.student_id)
         contract_record = run.get("task_contract")
         if not isinstance(contract_record, dict):
             return _error("AGENT_RUN_CONTRACT_UNAVAILABLE", "task contract is not initialized", 409)
@@ -716,8 +717,10 @@ def followup_agent_run(run_id: str):
         from ..services.agent_runtime.agent_task_followup import (
             FollowupIntent, FollowupClassifierError, TaskFollowupClassification,
             classify_task_followup,
+            classify_document_continuation,
             classify_deterministic_task_followup,
         )
+        from ..services.agent_runtime.student_task import CONTINUE_DOCUMENT_MESSAGE
 
         contract = task_contract_from_record(contract_record)
         expected_revision = data.get("expected_revision")
@@ -725,6 +728,13 @@ def followup_agent_run(run_id: str):
         deterministic_result = classify_deterministic_task_followup(
             message, contract=contract,
         )
+        if message == CONTINUE_DOCUMENT_MESSAGE:
+            snapshot = repository.get_input_snapshot_for_owner(run_id, student_id=scope.student_id)
+            if (snapshot.get("expert_id"), snapshot.get("capability_id")) == ("task-coordinator", "student-task"):
+                deterministic_result = classify_document_continuation(
+                    context=task_context, status=run["status"], contract=contract,
+                    original_message=snapshot["message"],
+                )
         deterministic = (
             deterministic_result.to_record() if deterministic_result is not None else None
         )

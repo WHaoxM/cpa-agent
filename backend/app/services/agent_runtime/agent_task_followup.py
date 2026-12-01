@@ -277,6 +277,28 @@ def classify_deterministic_task_followup(
     return _explicit_goal_revision(message, contract=contract)
 
 
+def classify_document_continuation(*, context, status, contract, original_message):
+    """The original continue button starts another read in the same conversation."""
+    from .resource_access_policy import explicitly_forbids_personal_reads
+    from .student_task import can_continue_focused_document
+
+    if len(context.get("focus") or []) > 1:
+        return None  # Preserve the existing multi-source routing contract.
+    if (status == "completed" and not (contract.reads or contract.writes)
+            and not explicitly_forbids_personal_reads(original_message, contract.constraints)
+            and can_continue_focused_document(context)):
+        return TaskFollowupClassification(
+            intent=FollowupIntent.NEW_TASK, confidence=1.0, patch=None,
+            clarification_question="", requested_plan_version=None,
+            reason="bound_document_continuation",
+        )
+    return TaskFollowupClassification(
+        intent=FollowupIntent.CLARIFY, confidence=1.0, patch=None,
+        clarification_question="当前材料没有可核验的续读位置。未开始读取，也没有从头重复读取。",
+        requested_plan_version=None, reason="document_continuation_unavailable",
+    )
+
+
 def parse_followup_classification(
     value: Mapping[str, Any], *, contract: TaskContract,
 ) -> TaskFollowupClassification:

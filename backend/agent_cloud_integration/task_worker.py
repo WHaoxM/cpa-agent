@@ -13,6 +13,7 @@ from .transport import CloudPilotUnavailable, CloudTaskOutcomeUnknown, LearningC
 
 
 DOCUMENT_RELEASE = "cloud_document_step"
+DOCUMENT_MAX_SOURCE_BYTES = 64 * 1024
 
 
 def _is_pilot(student_id, capability):
@@ -53,7 +54,7 @@ def document_source(snapshot, *, student_id, session_id, run_id, mysql):
             and file["session_id"] == session_id
             and file["status"] == "ready"
             and str(file["filename"]).lower().endswith(".txt")
-            and type(file["size_bytes"]) is int and 0 < file["size_bytes"] <= 4000):
+            and type(file["size_bytes"]) is int and 0 < file["size_bytes"] <= DOCUMENT_MAX_SOURCE_BYTES):
         return ids[0]
     return None
 
