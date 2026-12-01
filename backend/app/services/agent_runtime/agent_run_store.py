@@ -2288,6 +2288,37 @@ class AgentRunRepository:
             )
         return self.get_for_owner(run_id, student_id=student_id)
 
+    def bind_candidate_step_dispatch(
+        self, run_id: str, *, student_id: str, plan_version: int, step_index: int,
+        expected_contract_revision: int, claim_token: str, binding: Mapping[str, str],
+    ) -> None:
+        """Record a private provider binding before dispatch, under the original claim."""
+        run_id = _run_id_value(run_id)
+        student_id = _owner_value(student_id, field="student_id")
+        self._validate_version_index(plan_version, step_index)
+        if (not claim_token or not isinstance(binding, Mapping)
+                or set(binding) != {"thread_id", "phase", "grant_sha256"}
+                or not re.fullmatch(r"thr_[a-f0-9]{16}", str(binding["thread_id"]))
+                or any(not re.fullmatch(r"[a-f0-9]{64}", str(binding[k])) for k in ("phase", "grant_sha256"))):
+            raise ValueError("invalid candidate step binding")
+        encoded, digest = _canonical_json({"candidate_step": dict(binding)}, max_bytes=_MAX_RESULT_BYTES)
+        with self._utc_transaction() as conn:
+            run = self._locked_run(conn, run_id=run_id, student_id=student_id)
+            self._assert_current_claim(conn, run_id, claim_token)
+            if (run["status"] not in {"running", "pause_requested"}
+                    or run.get("cancel_requested_at") is not None
+                    or int(run["current_plan_version"]) != plan_version
+                    or int(run["current_contract_revision"]) != expected_contract_revision):
+                raise AgentRunConflict("candidate step is no longer current")
+            step = self._locked_step(conn, run_id, plan_version, step_index)
+            if step["role"] != "qa" or step["status"] != "running" or step["result_sha256"] is not None:
+                raise AgentRunConflict("candidate step already bound or not runnable")
+            conn.execute(text("""
+                UPDATE agent_run_step SET result_json=:result, result_sha256=:digest
+                WHERE run_id=:run_id AND plan_version=:version AND step_index=:step_index
+            """), {"result": encoded, "digest": digest, "run_id": run_id,
+                   "version": plan_version, "step_index": step_index})
+
     def finish_step(
         self,
         run_id: str,
@@ -2326,7 +2357,8 @@ class AgentRunRepository:
             contract = self._task_contract_for_row(conn, run)
             if contract is not None and expected_contract_revision is None:
                 raise AgentRunConflict("step settlement must bind the task contract revision")
-            if contract is not None and expected_contract_revision != contract.revision:
+            if (contract is not None and expected_contract_revision != contract.revision
+                    and outcome != "needs_reconciliation"):
                 if step["status"] != "running":
                     raise AgentRunConflict("stale output has no active step to fence")
                 if step["role"] != "qa":
@@ -2446,6 +2478,15 @@ class AgentRunRepository:
                         publish_token=NULL, publish_lease_until=NULL, updated_at=:now
                     WHERE run_id=:run_id AND claim_token=:claim_token
                 """), {"run_id": run_id, "claim_token": claim_token, "now": _utcnow()})
+            elif new_status == "needs_reconciliation":
+                conn.execute(text("""
+                    UPDATE agent_run_dispatch SET dispatch_state='needs_reconciliation',
+                        claim_token=NULL, lease_until=NULL,
+                        publish_token=NULL, publish_lease_until=NULL, last_error_code=:error_code,
+                        updated_at=:now
+                    WHERE run_id=:run_id AND claim_token=:claim_token
+                """), {"run_id": run_id, "claim_token": claim_token,
+                       "error_code": error_code, "now": now})
         return self.get_for_owner(run_id, student_id=student_id)
 
     def begin_finalizing(

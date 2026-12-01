@@ -20,6 +20,7 @@ _TURN = re.compile(r"trn_[a-f0-9]{16}")
 _SECRET = re.compile(r"[A-Za-z0-9_-]{43,128}")
 _THREAD_PATH = re.compile(r"/v1/threads/thr_[a-f0-9]{16}")
 _EVENTS_PATH = re.compile(r"/v1/threads/thr_[a-f0-9]{16}/events")
+_TASK_RESULT_PATH = re.compile(r"/v1/threads/(thr_[a-f0-9]{16})/task-result")
 _TURN_PATH = re.compile(r"/v1/threads/thr_[a-f0-9]{16}/turns(?:/stream)?")
 _MAX_MOUNTED_TURN_BYTES = 512 * 1024
 
@@ -30,6 +31,10 @@ class CloudPilotUnavailable(RuntimeError):
 
 class CloudPilotAuthorizationChanged(PermissionError):
     """The admitted account generation can no longer publish a candidate turn."""
+
+
+class CloudTaskOutcomeUnknown(RuntimeError):
+    """A posted model step could not be reconciled; never fall back or re-post."""
 
 
 def _require_token(token: str) -> None:
@@ -82,6 +87,22 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
             await JSONResponse({"detail": "Trusted CPA request required."}, status_code=401)(scope, receive, send)
             return
         path, method = scope["path"], scope["method"]
+        task_result = _TASK_RESULT_PATH.fullmatch(path)
+        if enable_task_steps and method == "GET" and task_result:
+            actor = ActorScope(tenant_id=TENANT, user_id=owner, role="user")
+            phases = Request(scope, receive).query_params.getlist("phase")
+            recovered = task_step_budget.load_receipt(
+                runtime.store, actor=actor, thread_id=task_result.group(1), phase=phases[0],
+            ) if len(phases) == 1 else None
+            if recovered is None:
+                await JSONResponse({"detail": "Task receipt not found."}, status_code=404)(scope, receive, send)
+                return
+            result, receipt = recovered
+            await JSONResponse(
+                result.model_dump(mode="json"),
+                headers={task_step_budget.RECEIPT_HEADER: json.dumps(receipt, separators=(",", ":"))},
+            )(scope, receive, send)
+            return
         allowed = (
             method == "POST" and (path == "/v1/threads" or _TURN_PATH.fullmatch(path))
             or method == "GET" and (_THREAD_PATH.fullmatch(path) or _EVENTS_PATH.fullmatch(path))
@@ -157,9 +178,10 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                 try:
                     if is_task:
                         result = await runtime.harness.run_turn(task_request, include_memory=False)
+                        receipt = task_step_budget.persist_receipt(runtime.store, result, source)
                         await JSONResponse(
                             result.model_dump(mode="json"),
-                            headers={task_step_budget.RECEIPT_HEADER: json.dumps(source.receipt(), separators=(",", ":"))},
+                            headers={task_step_budget.RECEIPT_HEADER: json.dumps(receipt, separators=(",", ":"))},
                         )(scope, receive, send)
                     else:
                         await native({**scope, "headers": clean_headers}, receive_native_body, send)
@@ -190,8 +212,7 @@ class LearningCloudClient:
         self.report_uri = report_uri
 
     def ask(self, *, thread_id: str | None, message: str, idempotency_key: str,
-            document_page: str | None = None, report_source: dict | None = None,
-            task_grant: dict | None = None) -> tuple[str, dict]:
+            document_page: str | None = None, report_source: dict | None = None) -> tuple[str, dict]:
         import httpx
 
         if thread_id is not None and not _THREAD.fullmatch(thread_id):
@@ -201,31 +222,16 @@ class LearningCloudClient:
         if (bool(self.report_uri) != bool(report_source)
                 or report_source and (document_page or thread_id or report_source.get("uri") != self.report_uri)):
             raise CloudPilotUnavailable("候选报告必须绑定本轮已核验来源")
-        if task_grant is not None and (document_page or report_source or thread_id):
-            raise CloudPilotUnavailable("候选步骤不能复用旧会话或其他来源")
         app_id, title = APP_ID, "学习进度"
         if document_page:
             app_id, title = text_attachment.APP_ID, "会话附件"
         elif report_source:
             app_id, title = resume_report.APP_ID, "简历诊断报告"
-        elif task_grant is not None:
-            app_id, title = task_step_budget.APP_ID, "受限任务步骤"
         try:
             with httpx.Client(base_url=self.origin, headers=self.headers, trust_env=False,
                               follow_redirects=False, timeout=httpx.Timeout(95, connect=3)) as http:
                 if not thread_id:
-                    response = http.post("/v1/threads", json={
-                        "app_id": app_id, "permission_mode": "readonly",
-                        "title": title,
-                    })
-                    response.raise_for_status()
-                    thread = response.json()
-                    thread_id = thread.get("thread_id") if isinstance(thread, dict) else None
-                    if (not isinstance(thread_id, str) or not _THREAD.fullmatch(thread_id)
-                            or thread.get("app_id") != app_id
-                            or thread.get("owner_key") != self.owner_key
-                            or thread.get("permission_mode") != "readonly"):
-                        raise CloudPilotUnavailable("候选会话归属未通过核验")
+                    thread_id = self._create_thread(http, app_id, title)
                 turn_body = {
                     "message": message,
                     "permission_mode": "readonly",
@@ -236,17 +242,63 @@ class LearningCloudClient:
                     turn_body[text_attachment.BODY_FIELD] = text_attachment.validate_text(document_page)
                 if report_source is not None:
                     turn_body[resume_report.BODY_FIELD] = resume_report.validate(report_source)
-                if task_grant is not None:
-                    turn_body = {"message": message, "idempotency_key": idempotency_key,
-                                 task_step_budget.BODY_FIELD: task_step_budget.validate_grant(task_grant)}
                 response = http.post(f"/v1/threads/{thread_id}/turns", json=turn_body)
                 response.raise_for_status()
                 payload = response.json()
-                if task_grant is not None and isinstance(payload, dict):
-                    payload["_cpa_task_receipt"] = json.loads(response.headers.get(task_step_budget.RECEIPT_HEADER, "null"))
         except (httpx.HTTPError, ValueError) as error:
             raise CloudPilotUnavailable("候选服务暂时无法完成本轮；未自动重试") from error
         if (not isinstance(payload, dict) or payload.get("thread_id") != thread_id
                 or not isinstance(payload.get("turn_id"), str) or not _TURN.fullmatch(payload["turn_id"])):
             raise CloudPilotUnavailable("候选回合引用未通过核验")
         return thread_id, payload
+
+    def _create_thread(self, http, app_id, title):
+        response = http.post("/v1/threads", json={
+            "app_id": app_id, "permission_mode": "readonly", "title": title,
+        })
+        response.raise_for_status()
+        thread = response.json()
+        thread_id = thread.get("thread_id") if isinstance(thread, dict) else None
+        if (not isinstance(thread_id, str) or not _THREAD.fullmatch(thread_id)
+                or thread.get("app_id") != app_id or thread.get("owner_key") != self.owner_key
+                or thread.get("permission_mode") != "readonly"):
+            raise CloudPilotUnavailable("候选会话归属未通过核验")
+        return thread_id
+
+    def execute_task(self, *, message, grant, bind_dispatch):
+        """Bind once before POST; if the response is lost, GET only that result."""
+        import httpx
+
+        grant = task_step_budget.validate_grant(grant)
+        digest = task_step_budget.grant_digest(grant)
+        with httpx.Client(base_url=self.origin, headers=self.headers, trust_env=False,
+                          follow_redirects=False, timeout=httpx.Timeout(95, connect=3)) as http:
+            try:
+                thread_id = self._create_thread(http, task_step_budget.APP_ID, "受限任务步骤")
+            except (httpx.HTTPError, ValueError) as error:
+                raise CloudPilotUnavailable("候选会话未建立，未提交模型请求") from error
+
+            def checked(response, *, recovered):
+                response.raise_for_status()
+                payload = response.json()
+                receipt = json.loads(response.headers.get(task_step_budget.RECEIPT_HEADER, "null"))
+                if (not isinstance(payload, dict) or payload.get("thread_id") != thread_id
+                        or not isinstance(payload.get("turn_id"), str) or not _TURN.fullmatch(payload["turn_id"])
+                        or not isinstance(receipt, dict) or receipt.get("grant") != digest):
+                    raise ValueError("invalid bound task receipt")
+                return payload, receipt, recovered
+
+            bind_dispatch({"thread_id": thread_id, "phase": grant["phase"], "grant_sha256": digest})
+            try:
+                return checked(http.post(f"/v1/threads/{thread_id}/turns", json={
+                    "message": message, "idempotency_key": "cpa-task-" + grant["phase"],
+                    task_step_budget.BODY_FIELD: grant,
+                }), recovered=False)
+            except (httpx.HTTPError, ValueError):
+                try:
+                    return checked(http.get(
+                        f"/v1/threads/{thread_id}/task-result", params={"phase": grant["phase"]},
+                        timeout=httpx.Timeout(5, connect=3),
+                    ), recovered=True)
+                except (httpx.HTTPError, ValueError):
+                    raise CloudTaskOutcomeUnknown("candidate_task_receipt_unknown") from None

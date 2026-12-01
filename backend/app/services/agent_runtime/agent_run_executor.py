@@ -1140,6 +1140,11 @@ class AgentRunExecutor:
                             contract=task_contract, task_usage=task_usage, message=safe_packet.goal,
                             release=candidate_release,
                             claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
+                            bind_dispatch=lambda binding: self.repository.bind_candidate_step_dispatch(
+                                run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
+                                step_index=int(step["step_index"]), claim_token=claim_token,
+                                expected_contract_revision=task_contract.revision, binding=binding,
+                            ),
                         )
                     else:
                         output = _invoke_subagent(
@@ -1542,6 +1547,11 @@ class AgentRunExecutor:
         except Exception as exc:
             # The worker contract is QA-only, and all currently exposed QA
             # tools are reads. Never use this branch for business-write roles.
+            from agent_cloud_integration.transport import CloudTaskOutcomeUnknown
+
+            outcome_unknown = isinstance(exc, CloudTaskOutcomeUnknown)
+            if outcome_unknown and isinstance(usage_ledger, dict) and not usage_ledger.get("stop_reason"):
+                usage_ledger["stop_reason"] = "turn_token_usage_unverified"
             model_usage = _project_step_model_usage(usage_ledger)
             try:
                 self.repository.finish_step(
@@ -1549,7 +1559,7 @@ class AgentRunExecutor:
                     student_id=student_id,
                     plan_version=int(plan["plan_version"]),
                     step_index=int(step["step_index"]),
-                    outcome="failed",
+                    outcome="needs_reconciliation" if outcome_unknown else "failed",
                     result={"reply_candidate_unverified": "", "verified_facts": [],
                             **({"candidate_step": usage_ledger["candidate_step"]}
                                if isinstance(usage_ledger, dict) and usage_ledger.get("candidate_step") else {}),
@@ -1576,6 +1586,8 @@ class AgentRunExecutor:
                 # A failed settlement leaves the started step running; claim
                 # expiry will move it to needs_reconciliation, never rerun it.
                 raise
+            if outcome_unknown:
+                return True
             if (_safe_error_code(exc) in _TASK_BUDGET_STOP_REASONS
                     and task_contract is not None):
                 current = self.repository.get_for_owner(

@@ -9,6 +9,7 @@ from contextlib import aclosing
 APP_ID = "cpa_bounded_task_step"
 BODY_FIELD = "cpa_task_step_budget"
 RECEIPT_HEADER = "x-cpa-task-step-receipt"
+RECEIPT_KIND = "cpa_task_step_budget_receipt"
 ACTIVE = ContextVar("cpa_task_step_budget", default=None)
 _USAGE = ("prompt_tokens", "completion_tokens", "total_tokens")
 
@@ -47,6 +48,51 @@ class ModelCall:
     def refuse(self, code):
         self.stop = code
         raise RuntimeError(code)
+
+
+def persist_receipt(store, result, source):
+    """Append a host receipt after the native terminal event, before replying."""
+    from contracts import EventType, ItemEvent, ItemType
+
+    if not result.events or result.events[-1].event_type not in {
+        EventType.TURN_COMPLETED, EventType.TURN_FAILED, EventType.TURN_CANCELLED,
+    }:
+        return None
+    receipt = source.receipt()
+    store.append_event(ItemEvent(
+        seq=store.next_event_seq(result.thread_id), thread_id=result.thread_id, turn_id=result.turn_id,
+        event_type=EventType.ITEM_COMPLETED, item_type=ItemType.NOTICE,
+        payload={"kind": RECEIPT_KIND, "phase": source.grant["phase"], "receipt": receipt},
+    ))
+    return receipt
+
+
+def load_receipt(store, *, actor, thread_id, phase):
+    """Read the exact owner/thread/phase, never run a model or recover by text."""
+    from contracts import EventType, ItemType
+    from services.governance import fold_events_to_public_turn
+
+    if not isinstance(phase, str) or not re.fullmatch(r"[0-9a-f]{64}", phase):
+        return None
+    thread = store.get_thread(actor, thread_id)
+    if thread is None or thread.app_id != APP_ID:
+        return None
+    turn = store.get_turn_by_idempotency_key(actor, thread_id, "cpa-task-" + phase)
+    if turn is None or turn.app_id != APP_ID:
+        return None
+    events = store.list_events(actor, thread_id, turn_id=turn.turn_id)
+    if len(events) < 2:
+        return None
+    marker, terminal = events[-1], events[-2]
+    if (marker.item_type != ItemType.NOTICE or marker.event_type != EventType.ITEM_COMPLETED
+            or marker.payload.get("kind") != RECEIPT_KIND or marker.payload.get("phase") != phase
+            or not isinstance(marker.payload.get("receipt"), dict)
+            or terminal.event_type not in {EventType.TURN_COMPLETED, EventType.TURN_FAILED, EventType.TURN_CANCELLED}):
+        return None
+    result = fold_events_to_public_turn(thread_id=thread_id, turn_id=turn.turn_id, events=events[:-1])
+    if result.status != turn.status:
+        return None
+    return result, marker.payload["receipt"]
 
 
 class BudgetedTaskModelProvider:

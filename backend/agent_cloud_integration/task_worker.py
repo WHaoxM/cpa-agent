@@ -7,7 +7,7 @@ from pathlib import Path
 from cpa_platform.auth_context import Principal, RequestScope
 
 from . import task_step_budget
-from .transport import CloudPilotUnavailable, LearningCloudClient
+from .transport import CloudPilotUnavailable, CloudTaskOutcomeUnknown, LearningCloudClient
 
 
 def release_for_step(student_id, capability, steps, *, no_read_goal):
@@ -34,7 +34,8 @@ def release_for_step(student_id, capability, steps, *, no_read_goal):
 
 
 def execute_step(*, request_binding, student_id, session_id, run_id, plan_version,
-                 step_index, contract, task_usage, message, release, claim_is_current):
+                 step_index, contract, task_usage, message, release,
+                 claim_is_current, bind_dispatch):
     from app.services.agent_runtime.budget import (
         ContextWindowStatus, current_usage_ledger, record_model_call, require_turn_token_capacity,
     )
@@ -69,18 +70,21 @@ def execute_step(*, request_binding, student_id, session_id, run_id, plan_versio
                      session_id=session_id),
         auth_epoch=request_binding["principal_auth_epoch"],
     )
-    _, native = client.ask(thread_id=None, message=message, idempotency_key="cpa-task-" + phase, task_grant=grant)
-    receipt = native.get("_cpa_task_receipt")
+    def remember(binding):
+        bind_dispatch(binding)
+        ledger["candidate_step"] = binding
+
+    native, receipt, recovered = client.execute_task(message=message, grant=grant, bind_dispatch=remember)
     if (not isinstance(receipt, dict) or receipt.get("grant") != task_step_budget.grant_digest(grant)
             or type(receipt.get("attempts")) is not int or receipt["attempts"] not in (0, 1)
             or receipt.get("output") != out):
-        raise CloudPilotUnavailable("候选步骤用量回执未经核验")
+        raise CloudTaskOutcomeUnknown("candidate_task_receipt_unknown")
     estimate = receipt.get("estimate")
     stop = receipt.get("stop")
-    phase_receipt = {
+    phase_receipt = {**ledger["candidate_step"],
         "thread_id": native["thread_id"], "turn_id": native["turn_id"],
         "attempts": receipt["attempts"], "input_cap_tokens": inp,
-        "requested_output_tokens": out,
+        "requested_output_tokens": out, "readback": recovered,
     }
     if type(estimate) is int and 0 < estimate <= 3_000_000:
         phase_receipt["estimated_input_tokens"] = estimate
@@ -94,7 +98,7 @@ def execute_step(*, request_binding, student_id, session_id, run_id, plan_versio
             raise RuntimeError(stop)
         raise CloudPilotUnavailable("候选步骤未取得可用的模型预检")
     if type(estimate) is not int or not 0 < estimate <= inp or estimate + out > grant["total"]:
-        raise CloudPilotUnavailable("候选执行超出预检授权")
+        raise CloudTaskOutcomeUnknown("candidate_task_receipt_unknown")
     require_turn_token_capacity(out, estimated_input_tokens=estimate)
     observed = receipt.get("usage")
     native_usage = native.get("usage")
@@ -113,7 +117,7 @@ def execute_step(*, request_binding, student_id, session_id, run_id, plan_versio
         finish_reason=finish if finish in ("length", "stop") else "provider_error",
     )
     if observed is None:
-        raise RuntimeError("turn_token_usage_unverified")
+        raise CloudTaskOutcomeUnknown("turn_token_usage_unverified")
     if (observed["prompt_tokens"] > inp or observed["completion_tokens"] > out
             or observed["total_tokens"] > grant["total"]):
         ledger["stop_reason"] = "turn_token_cap_exceeded"
