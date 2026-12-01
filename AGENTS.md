@@ -47,6 +47,16 @@ Before executing any backend command or test, read the **运行环境（Agent / 
   - `workspace/<id>/overrides/prompts/<prompt_id>/tone.md`
 - `workspace/seeds` and `workspace/branding` are deferred loader/sample capabilities, not live product promises.
 
+## AI-Era Software & Code Design Rules
+
+Distilled from open-source standards: [`humanlayer/12-factor-agents`](https://github.com/humanlayer/12-factor-agents) (Apache-2.0), Anthropic *Building Effective Agents*, OpenAI / Martin Fowler *Harness Engineering*, and Karpathy *Software 3.0*:
+
+- **Less Is More（Skill + MCP 优先，反过度设计）**：凡是能用「1 个干净的 MCP 工具（清晰结构化 I/O）+ 1 段 Skill 指令 + 真实数据上下文」解决的业务能力，绝不写零碎的控制流状态机或硬编码业务护栏。
+- **故障溯源与反安全表演（Anti-Bloat & No Security Theater）**：代码级硬拦截只保留真正威胁系统的底线（身份/租户隔离、资金与交易幂等、架构隔离防密钥接触、未授权不强爬私网）；**绝不写土正则或凭空臆想的预防性规则**——每新增一条硬规则都必须可追溯到一次真实故障。公网内容审核直接接正规第三方安全 API，密钥保护靠架构隔离与出口脱敏（`packages/python/cpa_platform/redaction.py`）。
+- **机械验证优于文字说教（Harness Engineering：`Agent = Model + Harness`）**：用强类型检查（`tsc --noEmit`）、AST 架构边界守卫、JSON Schema 契约（`packages/contracts/`）和快速单测（`./scripts/check_all.sh`）强制保障边界，保持规则文档精炼高信噪比。
+- **人机协同与显式控制（12-Factor Factors 3, 4, 7, 12）**：自己掌控上下文窗口与 Prompt；工具保持纯结构化输出；遇到需用户确认的柔性判断（如简历新增亮点）通过工具/UI 标为待确认交由人决定，而非硬拦截；核心编排与状态转移尽量保持无状态纯函数 `(state, event) -> next_state`，便于单测与回放。
+- **零跨域源码互导**：跨 `domains/*` 禁止直接源码导入；无业务通用原语单向下沉至 `packages/`，跨语言域仅通过 `packages/contracts/*.schema.json` + MCP / HTTP JWT / 事件流协作。
+
 ## Documentation Maintenance Rules
 
 When changing code behavior, update docs in this order:

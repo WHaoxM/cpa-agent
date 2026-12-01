@@ -27,7 +27,6 @@ from contracts import (
 )
 from edge.jwt_auth import clamp_turn_budget_for_plan, verify_hs256_jwt
 from runtime import AgentCloudRuntime
-from runtime.extensions import ContentSafetyGuard
 from services.files import is_image_file
 from services.tools import MCPServerConfig
 
@@ -162,11 +161,9 @@ def create_http_app(
     *,
     allow_dev_default_actor: bool = False,
     jwt_secret: str | None = None,
-    enable_content_safety: bool = True,
 ) -> FastAPI:
     """Create a standalone FastAPI app bound to AgentCloudRuntime."""
     effective_jwt_secret = (jwt_secret if jwt_secret is not None else os.getenv("AGENT_CLOUD_JWT_SECRET", "")).strip()
-    safety_guard = ContentSafetyGuard() if enable_content_safety else None
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -302,13 +299,6 @@ def create_http_app(
         request: Request,
         actor: ActorScope = Depends(resolve_actor),
     ) -> dict[str, Any]:
-        if safety_guard is not None:
-            safety = safety_guard.check_input(body.message)
-            if not safety.allowed:
-                raise HTTPException(
-                    status_code=400,
-                    detail={"error": "content_safety_blocked", "rule": safety.matched_rule, "message": safety.reason},
-                )
         thread = runtime.store.get_thread(actor, thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="Thread not found.")
@@ -339,13 +329,6 @@ def create_http_app(
         request: Request,
         actor: ActorScope = Depends(resolve_actor),
     ) -> StreamingResponse:
-        if safety_guard is not None:
-            safety = safety_guard.check_input(body.message)
-            if not safety.allowed:
-                raise HTTPException(
-                    status_code=400,
-                    detail={"error": "content_safety_blocked", "rule": safety.matched_rule, "message": safety.reason},
-                )
         thread = runtime.store.get_thread(actor, thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="Thread not found.")
