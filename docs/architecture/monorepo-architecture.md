@@ -6,6 +6,7 @@
 > - 通用 Agent OS 底座：[`domains/agent-cloud/README.md`](../../domains/agent-cloud/README.md)
 > - 公共职业情报域：[`docs/architecture/intel-pipeline-architecture.md`](./intel-pipeline-architecture.md)
 > - 移动端业务接入规划：[`docs/architecture/mobile-pa-business-integration-plan.md`](./mobile-pa-business-integration-plan.md)
+> - 编排、双图推理与实证信息流 Spec：[`docs/architecture/agent-orchestration-graph-stream-spec.md`](./agent-orchestration-graph-stream-spec.md)
 > - 三层评测体系：[`docs/architecture/evals-architecture.md`](./evals-architecture.md)
 
 ---
