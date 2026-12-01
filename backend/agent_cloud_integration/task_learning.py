@@ -18,21 +18,38 @@ _REQUEST = re.compile(
     r"(?:请)?只读取本人在\s+" + re.escape(URI) + r"\s+已记录的学习进度[，,]按原记录列出"
     r"课程、章节、完成状态和百分比[；;]只用这个来源[，,]不联网[，,]也不保存[。.]?"
 )
+_STUDENT_REQUEST = re.compile(
+    r"(?:请)?(?:帮我)?只(?:查(?:看)?|读(?:取)?)我(?:本人)?(?:的|已记录的)学习进度[，,]"
+    r"(?:按原记录)?列出课程、章节、完成状态和百分比[；;]只用(?:这份记录|这个来源)[，,]"
+    r"不联网[，,]也不保存[。.]?"
+)
 _ROW_KEYS = {"course_title", "chapter_title", "progress", "completed"}
 
 
+def is_student_task(capability):
+    return (capability is not None and capability.expert_id == "task-coordinator"
+            and capability.capability_id == "student-task"
+            and capability.execution_pipeline == "student_task_v1")
+
+
 def selected(snapshot, contract, capability):
-    return (capability is None and contract is not None and contract.revision == 1
-            and not (contract.reads or contract.writes or snapshot.get("attachment_ids"))
-            and snapshot.get("interaction_mode") == "agent"
-            and bool(_REQUEST.fullmatch(str(snapshot.get("message") or "").strip())))
+    if (contract is None or contract.revision != 1
+            or contract.reads or contract.writes or snapshot.get("attachment_ids")):
+        return False
+    message = str(snapshot.get("message") or "").strip()
+    if is_student_task(capability) and snapshot.get("interaction_mode") == "experts":
+        return (type(snapshot.get("task_context_version")) is int
+                and bool(_REQUEST.fullmatch(message) or _STUDENT_REQUEST.fullmatch(message)))
+    return (capability is None and snapshot.get("interaction_mode") == "agent"
+            and bool(_REQUEST.fullmatch(message)))
 
 
 def release_for_learning(student_id, capability, steps):
     if (os.environ.get("CPA_AGENT_CLOUD_TASK_ONLY") != "true"
             or os.environ.get("CPA_AGENT_CLOUD_TASK_LEARNING") != "true"
             or student_id != os.environ.get("CPA_AGENT_CLOUD_TASK_STUDENT")
-            or capability is not None or len(steps) != 1 or steps[0]["role"] != "qa" or steps[0]["skill_ids"]):
+            or (capability is not None and not is_student_task(capability))
+            or len(steps) != 1 or steps[0]["role"] != "qa" or steps[0]["skill_ids"]):
         return None
     from .task_worker import _model_release
 
@@ -159,6 +176,11 @@ def source_reply(source):
         lines.append(f"- {row['course_title']} · {row['chapter_title']}：{status}（{row['progress']}%）")
     lines.append("学习进度只代表本人记录，不代表学习时长或能力已核验。")
     return "\n".join(lines)
+
+
+def student_result(reply):
+    return {"agent": "learning_progress", "state": "completed", "reply": reply,
+            "evidence_summary": [{"name": "本人学习进度", "status": "read", "coverage": "complete"}]}
 
 
 def has_bound_result(plan):

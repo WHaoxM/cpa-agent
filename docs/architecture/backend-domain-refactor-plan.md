@@ -704,15 +704,22 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 - **实际读取与最终结果**：首轮候选 `run_447224da54724f939c3e87bebc0353bb` 已读两页，但旧通用收尾又生成一个不存在的资源子路径。经同一已登录浏览器新建复验任务 `run_665e57b58a37420da54b869b87123434`，候选 `trn_d178be889b5e4877` 在原 16,000 上限内执行 `offset=0 → 3`，实际覆盖 3+1 条；三次真实模型调用合 1,488 token，整个任务（含原规划）3,170。无第二个改写模型；宿主重新核对版本、内容、原顺序和完整性后，按原记录交付四章均已完成 `100.0%`，明确是本人标记不是能力核验，也不再生成子路径。两对原生工具开始/结算事件在收到回执后投影入原事件游标（不是实时进度，也不复制工具原文）；持久任务 API 最终 `completed / terminal`，没有新增任何写授权、成果或学习记录。
 - **验收边界与清理**：Playwright MCP 通过原学习页及浏览器内原任务 HTTP/事件接口；本人能重读结果，另一账号对 run 与事件均 404，无正文。冻结 257 条 Flask 路由不变。原聊天页未展示这条从通用 API 新建的 run，不能当成「自动处理」发送按钮的完整页面验收。超界资料、多资源/多步骤工具、此资料回执丢失和带资料进程接管仍未等效；独立 browser-use CLI 无可用 daemon。已停止隔离进程，回收两账号、三个 run/会话及其检查点、八条学习进度与合成课程/章、Redis 队列/结果及专属候选 SQLite。默认运行时不切换，不部署、不推送，CPA 业务域无改动。
 
+**切片 O：同一只读能力接到星途「自动处理」并从原会话回读。**
+
+- **基线与改动位置**：以 `fb806deb`、原 Vue `2212a11`、已有 `VITE_TASK_COMPANION=true` 复测。独立 browser-use CLI 以专属 headless Chrome/CDP 登录，在原「技能提升」将独立课程四章标记已学；从真实「自动处理」发送明确只读本人学习进度的指令。旧 `student-task` run `run_c1831cb43501466aa76d1ce72a62a04c` 用真实 Qwen 调用一次（1,080 token），虽标为完成，却仅反问能否提供记录。此次只在既有宿主执行器、任务会话存储和 `backend/agent_cloud_integration/task_learning.py` 接线；不改 Vue、CPA 业务域、公开 API 或通用 Agent Cloud 实现。
+- **实现与权威**：原按钮仍发 `experts/task-coordinator/student-task`。候选必须是 worker 明确指定的试点账号、原第一版无读写授权及无附件的单 QA 步骤，还需满足严格的单来源意图（明确只读本人学习记录、列出原字段、不联网、不保存），不是一般学习建议路由。执行前核对原会话 owner、当前 run 和绑定 revision；仍复用切片 N 的锁定版原生 `ToolRegistry`、逐页回执、用量与同一受限快照，不给候选数据库或新权限。完成时重读业务源并核对摘要后，原 MySQL 事务同时发布 run 和原任务会话最终答复；在事务里再次锁定并核对会话版本和 run。不选候选的任务仍走原分支；已选但没有可核验来源的试点不转作其他业务读。
+- **原页面与实际结果**：停止专属 CLI daemon/Chrome 后，Playwright MCP 从真实注册、登录开始；在「技能提升」实际标记 4/4 章，随后在「自动处理」只发一次「只查我已记录的学习进度，按原记录列出课程、章节、完成状态和百分比；只用这份记录，不联网，也不保存。」原 `POST /api/agent/runs` 201；`run_5fddc4c2a93046fab5010d282ffd65a7` / `session_4bb6725a1628` 最终 `completed / terminal`。独立 Python 3.11 候选 `trn_399eaf9465304989` 以真实 `qwen-plus` 发三次调用，共 1,498 token，与 MySQL 记账一致；原单步上限仍为 16,000。原生两页 `offset=0 → 3`、覆盖 3+1 条并有两条成功审计；原任务事件 7–10 对应两对工具开始/结算（回执后投影，不是实时）。初次和重开原会话均显示四章原记录皆为 `100.0%`，注明不代表时长或能力核验；run 与任务会话答复相同、`active_run_id=null`。另一已登录账号读 run/事件为 404、读会话为 403，均不含正文。候选无写入成果或记忆；隔离源记录未被任务改写。冻结 257 条路由逐条一致。
+- **界限与清理**：未开任务陪伴时产生的普通聊天请求不纳入持久任务对照。非标准手工账号 ID 被原候选身份校验拒绝、没有创建原生回合；正向使用正式注册生成的 ID，没有放松校验。本轮验收单来源四条记录，试点最多六条；多资源、超界和带资料回执接管仍未等效。已停止隔离 Flask、Celery、Vue、候选和 CLI 浏览器，回收三个合成账号、三个任务和会话、12 条进度、课程及四个章节、归属明确的 Redis 条目；候选 SQLite 回合、事件、审计和线程已清空。文件移除受限，项目 QA 目录内的专属浏览器配置、CLI 缓存和已清空的 SQLite 目录仍在。默认 Agent 不切换，不部署、不推送。
+
 **退役前未覆盖的实际消费者**：
 
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
 | 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；试点已接通短会话无工具最终调用及其同键重放，并验证限定长度的长会话原生检索和原文回读。超界历史、长上下文压力、其他证据/工具组合及回退仍依赖旧运行时。 |
-| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证暂停/恢复、显式保存、无资料步骤接管、单份短 TXT 答复、自然语言补充修订，以及原通用任务在原预算内两页读取本人学习进度。该通用任务仍未接入原自动处理按钮；其他带资料任务、多资源/多步骤工具、带资料接管与其他跟进意图和故障均未等效。不换队列、不导入 SQLite。 |
+| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证暂停/恢复、显式保存、无资料步骤接管、单份短 TXT 答复、自然语言补充修订，以及原通用任务 API 和「自动处理」分别在原单步预算内读取本人学习进度。其他带资料任务、多资源/多步骤工具、带资料接管与其他跟进意图和故障均未等效。不换队列、不导入 SQLite。 |
 | 媒体、语音、报告/规划/职业探索 | 原媒体仍负责上传、解析、挂载和回访；隔离候选可消费单份有界 TXT，并回读单份明确引用报告的状态/限制、目录及短章节。超预算文本连续读取、语音、OCR、完整报告分析、规划及职业探索仍依赖原服务；没有逐项同等替换，不能删除原模块。 |
 
-**收尾和限度**：文中的页面及接口观察来自独立 Playwright MCP；独立 browser-use CLI 诊断仍无 daemon 和浏览器连接，不视作双工具验收通过。隔离进程、合成账号、MySQL 会话/任务/事件/检查点及 Redis 会话/任务结果已回收；最后一轮复用的 SQLite 已清掉该轮确切 thread、turn、事件、审计和全文索引。受文件清理限制，M8 专属 SQLite 子目录 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍在 `output/agent-cloud-m0-qa/m8-runtime`，Python 3.11 环境暂用于后续阶段。默认旧运行时未切换，不部署、不推送。
+**收尾和限度**：旧切片中标记 browser-use CLI 缺 daemon 的验证不追溯为通过。切片 O 使用项目目录下的独立 Chrome 配置及 loopback CDP 恢复 CLI，再关停该会话，串行使用独立 Playwright MCP。旧切片遗留的 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍单独管理；Python 3.11 环境供后续阶段复用。默认旧运行时未切换，不部署、不推送。
 
 ---
 

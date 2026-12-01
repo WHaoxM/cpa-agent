@@ -542,23 +542,26 @@ class AgentRunExecutor:
             finalizer_usage = None
             finalizer_usage_before = None
             finalizer_error = None
-            if finalizer_checkpoint:
-                checkpoint_result = run.get("final_result") or {}
-                reply = str(checkpoint_result.get("reply") or "")
-                if not reply.strip():
-                    raise AgentRunConflict("paused finalizer checkpoint has no reply")
-                finalizer_usage = checkpoint_result.get("finalizer_model_usage")
-            elif task_learning.has_bound_result(plan):
+            learning_reply = None
+            if task_learning.has_bound_result(plan):
                 if not self._claim_and_account_current(run_id, claim_token):
                     raise AgentRunConflict("worker claim or account auth epoch changed before learning finalization")
-                reply = task_learning.finalize(self.repository.mysql, student_id, plan["steps"])
-                if reply is None:
+                learning_reply = task_learning.finalize(self.repository.mysql, student_id, plan["steps"])
+                if learning_reply is None:
                     self.repository.mark_partial(
                         run_id, student_id=student_id, claim_token=claim_token,
                         final_result={"reply": "学习记录已变化或无法重新核验，请重新读取。", "format": "text"},
                         reason="resource_read_result_unverified",
                     )
                     return True
+            if finalizer_checkpoint:
+                checkpoint_result = run.get("final_result") or {}
+                reply = str(checkpoint_result.get("reply") or "")
+                if not reply.strip() or (learning_reply is not None and reply != learning_reply):
+                    raise AgentRunConflict("paused finalizer checkpoint has no matching reply")
+                finalizer_usage = checkpoint_result.get("finalizer_model_usage")
+            elif learning_reply is not None:
+                reply = learning_reply
             elif contract is not None and capability is None and not no_read_safe_mode:
                 finalizer_usage_before = self.repository.task_usage_for_owner(
                     run_id, student_id=student_id,
@@ -607,8 +610,17 @@ class AgentRunExecutor:
                 completion['completion_callback'] = lambda conn: settle_analysis(conn, run_id, student_id)
             elif (not no_read_safe_mode and capability is not None
                   and capability.execution_pipeline == 'student_task_v1'):
-                from .student_task import settle
-                completion['completion_callback'] = lambda conn: settle(self.repository.mysql, conn, session_id=str(run['session_id']), owner=student_id, run_id=run_id)
+                if learning_reply is not None:
+                    from .task_context import TaskContextStore
+                    store = TaskContextStore(self.repository.mysql)
+                    completion['completion_callback'] = lambda conn: store.settle(
+                        conn, str(run['session_id']), student_id, run_id,
+                        verified_result=(snapshot["task_context_version"] + 1,
+                                         task_learning.student_result(learning_reply)),
+                    )
+                else:
+                    from .student_task import settle
+                    completion['completion_callback'] = lambda conn: settle(self.repository.mysql, conn, session_id=str(run['session_id']), owner=student_id, run_id=run_id)
             from .tool_event_contract import stable_assistant_message_id
 
             assistant_message_id = stable_assistant_message_id(
@@ -1181,6 +1193,8 @@ class AgentRunExecutor:
                     + task_contract.budget.max_call_output_tokens
                 )
                 call_cap = min(call_cap, one_call_cap) if call_cap is not None else one_call_cap
+            from agent_cloud_integration import task_learning
+            learning_release = runtime_release.get(task_learning.RELEASE)
             with capture_usage_ledger(
                 "agent_run_step", turn_token_cap=call_cap,
                 session_id=session_id or None, student_id=student_id,
@@ -1280,6 +1294,37 @@ class AgentRunExecutor:
                             "evidence_summary": [],
                             "resource_access": "none",
                         }
+                elif learning_release is not None:
+                    if not task_learning.selected(snapshot, task_contract, capability):
+                        raise RuntimeError("candidate_learning_scope_changed")
+                    student_task = task_learning.is_student_task(capability)
+                    if student_task:
+                        from .task_context import TaskContextStore
+                        TaskContextStore(self.repository.mysql).assert_run_binding(
+                            session_id, student_id, run_id, snapshot["task_context_version"] + 1,
+                        )
+                    output = task_learning.execute(
+                        mysql=self.repository.mysql, student_id=student_id, session_id=session_id,
+                        run_id=run_id, plan_version=plan["plan_version"], step_index=step["step_index"],
+                        message=snapshot["message"], contract=task_contract, task_usage=task_usage,
+                        release=learning_release,
+                        request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
+                        claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
+                        bind_dispatch=lambda binding: self.repository.bind_candidate_step_dispatch(
+                            run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
+                            step_index=int(step["step_index"]), claim_token=claim_token,
+                            expected_contract_revision=task_contract.revision, binding=binding,
+                        ),
+                        event_context=event_context, event_sink=append_tool_event,
+                    )
+                    if output is None:
+                        if student_task:
+                            raise RuntimeError("resource_read_result_unverified")
+                        output = invoke_with_tool_events(
+                            packet, board, session_id or None, allow_tools=True,
+                            interaction_mode=interaction_mode, student_id=student_id,
+                            plan_tool_allowlist=set(_RUN_QA_TOOL_ALLOWLIST), allow_artifact_commit=False,
+                        )
                 elif (capability is not None
                         and capability.execution_pipeline == "education_screening_structured_v2"):
                     from ..db.mysql_client import get_mysql_client
@@ -1393,38 +1438,11 @@ class AgentRunExecutor:
                         session_id=session_id, mode=interaction_mode)
                     exploration_analysis = output['exploration_analysis']
                 else:
-                    from agent_cloud_integration import task_learning
-
-                    output = None
-                    learning_release = runtime_release.get(task_learning.RELEASE)
-                    if learning_release is not None:
-                        if not task_learning.selected(snapshot, task_contract, capability):
-                            raise RuntimeError("candidate_learning_scope_changed")
-                        output = task_learning.execute(
-                            mysql=self.repository.mysql, student_id=student_id, session_id=session_id,
-                            run_id=run_id, plan_version=plan["plan_version"], step_index=step["step_index"],
-                            message=snapshot["message"], contract=task_contract, task_usage=task_usage,
-                            release=learning_release,
-                            request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
-                            claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
-                            bind_dispatch=lambda binding: self.repository.bind_candidate_step_dispatch(
-                                run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
-                                step_index=int(step["step_index"]), claim_token=claim_token,
-                                expected_contract_revision=task_contract.revision, binding=binding,
-                            ),
-                            event_context=event_context, event_sink=append_tool_event,
-                        )
-                    if output is None:
-                        output = invoke_with_tool_events(
-                            packet,
-                            board,
-                            session_id or None,
-                            allow_tools=True,
-                            interaction_mode=interaction_mode,
-                            student_id=student_id,
-                            plan_tool_allowlist=set(_RUN_QA_TOOL_ALLOWLIST),
-                            allow_artifact_commit=False,
-                        )
+                    output = invoke_with_tool_events(
+                        packet, board, session_id or None, allow_tools=True,
+                        interaction_mode=interaction_mode, student_id=student_id,
+                        plan_tool_allowlist=set(_RUN_QA_TOOL_ALLOWLIST), allow_artifact_commit=False,
+                    )
                 if (not no_personal_reads and capability is not None
                         and capability.execution_pipeline == "education_screening_v1"):
                     self._assert_skill_versions(output, runtime_release)

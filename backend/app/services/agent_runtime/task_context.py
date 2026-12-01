@@ -217,6 +217,17 @@ class TaskContextStore:
             conn.execute(text('UPDATE conversation SET task_context_json=:context WHERE session_id=:session'),
                          {'context': json.dumps(context, ensure_ascii=False), 'session': session_id})
 
+    def assert_run_binding(self, session_id, owner, run_id, revision):
+        with self.mysql.engine.connect() as conn:
+            self._check_run_binding(self._row(conn, session_id, owner), run_id, revision)
+
+    @staticmethod
+    def _check_run_binding(row, run_id, revision):
+        context = decode(row['task_context_json'])
+        if context.get('active_run_id') != run_id or row['task_context_revision'] != revision:
+            raise TaskContextConflict('当前任务已改变，未读取旧任务资料')
+        return context
+
     def submit_resume(self, session, owner, file_id, revision):
         from pathlib import Path
         from .media.file_store import get_agent_file_service
@@ -266,9 +277,16 @@ class TaskContextStore:
             delivery = 'retry_pending'
         return {'task_id': task_id, 'delivery': delivery, 'context': self.read(session.session_id, owner, session.incarnation_id)}
 
-    def settle(self, conn, session_id, owner, run_id):
+    def settle(self, conn, session_id, owner, run_id, *, verified_result=None):
         row = self._row(conn, session_id, owner, True)
-        context = decode(row['task_context_json'])
+        if verified_result is not None:
+            revision, result = verified_result
+            context = self._check_run_binding(row, run_id, revision)
+            if context.get('pending'):
+                raise TaskContextConflict('不能覆盖已暂存的任务结果')
+            context['pending'] = result
+        else:
+            context = decode(row['task_context_json'])
         if context.get('active_run_id') != run_id or not context.get('pending'):
             raise TaskContextConflict('缺少已验证的任务结果')
         context['latest_result'] = context.pop('pending')
