@@ -78,6 +78,19 @@ class PrivateWorkbenchStore:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_cpa_learning_owner ON cpa_learning_mock_records(owner_key, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS cpa_application_funnel_logs (
+                    log_id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL,
+                    company TEXT NOT NULL DEFAULT '',
+                    role_family TEXT NOT NULL DEFAULT '',
+                    region TEXT NOT NULL DEFAULT '',
+                    stage_reached TEXT NOT NULL DEFAULT 'applied',
+                    hard_gate_flags_json TEXT NOT NULL DEFAULT '[]',
+                    resume_version_id TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_cpa_funnel_owner ON cpa_application_funnel_logs(owner_key, created_at DESC);
                 """
             )
 
@@ -280,6 +293,77 @@ class PrivateWorkbenchStore:
                 "summary": r["summary"],
                 "weaknesses": json.loads(r["weaknesses_json"] or "[]"),
                 "next_actions": json.loads(r["next_actions_json"] or "[]"),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def log_application_funnel(
+        self,
+        *,
+        owner_key: str,
+        company: str = "",
+        role_family: str = "",
+        region: str = "",
+        stage_reached: str = "applied",
+        hard_gate_flags: list[str] | None = None,
+        resume_version_id: str = "",
+    ) -> dict[str, Any]:
+        import uuid
+
+        clean_stage = stage_reached.strip().lower()
+        if clean_stage not in {"applied", "no_reply", "screen_rejected", "interview_1", "interview_2", "offer"}:
+            clean_stage = "applied"
+        log_id = f"fnl_{uuid.uuid4().hex[:12]}"
+        now = _utc_now_iso()
+        clean_flags = [f.strip() for f in (hard_gate_flags or []) if f.strip()]
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO cpa_application_funnel_logs
+                    (log_id, owner_key, company, role_family, region, stage_reached,
+                     hard_gate_flags_json, resume_version_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    log_id,
+                    owner_key,
+                    company.strip(),
+                    role_family.strip(),
+                    region.strip(),
+                    clean_stage,
+                    json.dumps(clean_flags, ensure_ascii=False),
+                    resume_version_id.strip(),
+                    now,
+                ),
+            )
+        return {
+            "log_id": log_id,
+            "owner_bound": True,
+            "company": company.strip(),
+            "role_family": role_family.strip(),
+            "region": region.strip(),
+            "stage_reached": clean_stage,
+            "hard_gate_flags": clean_flags,
+            "resume_version_id": resume_version_id.strip(),
+            "created_at": now,
+        }
+
+    def list_application_funnel(self, owner_key: str, *, limit: int = 100) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM cpa_application_funnel_logs WHERE owner_key = ? ORDER BY created_at DESC LIMIT ?",
+                (owner_key, limit),
+            ).fetchall()
+        return [
+            {
+                "log_id": r["log_id"],
+                "company": r["company"],
+                "role_family": r["role_family"],
+                "region": r["region"],
+                "stage_reached": r["stage_reached"],
+                "hard_gate_flags": json.loads(r["hard_gate_flags_json"] or "[]"),
+                "resume_version_id": r["resume_version_id"],
                 "created_at": r["created_at"],
             }
             for r in rows

@@ -22,6 +22,7 @@ try:
 except ImportError:
     from mcp.server.fastmcp import FastMCP as _MCPServer  # type: ignore[no-redef]
 
+from cpa_core.mobile_mcp.funnel_diagnostics import diagnose_application_funnel
 from cpa_core.mobile_mcp.resume_tailor import diagnose_resume_against_jd
 from cpa_core.mobile_mcp.school_context import SchoolContextInterpreter
 from cpa_core.mobile_mcp.store import PrivateWorkbenchStore
@@ -102,6 +103,37 @@ def build_cpa_private_mcp_server(
             next_actions=next_list,
         )
         return json.dumps(rec, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    def cpa_log_and_diagnose_funnel(
+        action: str = "diagnose",
+        company: str = "",
+        role_family: str = "",
+        region: str = "",
+        stage_reached: str = "applied",
+        hard_gate_flags: str = "",
+        resume_version_id: str = "",
+    ) -> str:
+        """Log an application outcome and/or run deterministic funnel attribution (adverse vs 2w recoverable vs insufficient)."""
+        logged = None
+        if action.strip().lower() == "log":
+            flags = [f.strip() for f in hard_gate_flags.split(",") if f.strip()] if hard_gate_flags else []
+            logged = store.log_application_funnel(
+                owner_key=bound_owner,
+                company=company,
+                role_family=role_family,
+                region=region,
+                stage_reached=stage_reached,
+                hard_gate_flags=flags,
+                resume_version_id=resume_version_id,
+            )
+        logs = store.list_application_funnel(bound_owner)
+        diagnosis = diagnose_application_funnel(logs)
+        return json.dumps(
+            {"owner_bound": True, "logged": logged, "diagnosis": diagnosis},
+            ensure_ascii=False,
+            indent=2,
+        )
 
     return mcp
 

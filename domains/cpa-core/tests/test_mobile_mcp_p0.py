@@ -164,6 +164,7 @@ async def test_p0_private_mcp_stdio_and_agent_cloud_skill_discovery(tmp_path: Pa
                 "cpa_query_personal_graph",
                 "cpa_diagnose_resume",
                 "cpa_record_learning_and_mock",
+                "cpa_log_and_diagnose_funnel",
             }
 
             wb_res = await session.call_tool("cpa_get_workbench_profile", {})
@@ -209,13 +210,31 @@ async def test_p0_private_mcp_stdio_and_agent_cloud_skill_discovery(tmp_path: Pa
             assert mock_data["owner_bound"] is True
             assert len(mock_data["weaknesses"]) == 2
 
-    # Confirm D1 status remained untouched ('partial') and owner B cannot read owner A's mock records
+            # P2: Funnel log & diagnosis (<5 samples MUST return insufficient)
+            fnl_res = await session.call_tool(
+                "cpa_log_and_diagnose_funnel",
+                {
+                    "action": "log",
+                    "company": "某大厂",
+                    "role_family": "后端开发工程师",
+                    "region": "北京",
+                    "stage_reached": "no_reply",
+                    "hard_gate_flags": "school_tier_filter",
+                },
+            )
+            fnl_data = json.loads(fnl_res.content[0].text)
+            assert fnl_data["diagnosis"]["diagnosis_code"] == "insufficient_samples"
+            assert fnl_data["diagnosis"]["evidence_status"] == "insufficient"
+
+    # Confirm D1 status remained untouched ('partial') and owner B cannot read owner A's records
     after = store.get_workbench_profile("t1:student_a")
     assert after["profile"]["d1_status"] == "partial"
     assert len(store.list_learning_or_mock("t1:student_a")) == 1
     assert len(store.list_learning_or_mock("t1:student_b")) == 0
+    assert len(store.list_application_funnel("t1:student_a")) == 1
+    assert len(store.list_application_funnel("t1:student_b")) == 0
 
-    # Verify agent-cloud's SkillRegistry discovers all 5 P0+P1 declarative skills cleanly
+    # Verify agent-cloud's SkillRegistry discovers all 6 P0+P1+P2 declarative skills cleanly
     if str(AGENT_CLOUD_ROOT) not in sys.path:
         sys.path.insert(0, str(AGENT_CLOUD_ROOT))
     from services.skills.registry import SkillRegistry  # noqa: E402
@@ -228,4 +247,34 @@ async def test_p0_private_mcp_stdio_and_agent_cloud_skill_discovery(tmp_path: Pa
         "resume-jd-tailor",
         "targeted-mock-interviewer",
         "mentor-handoff-brief",
+        "funnel-triage-and-pivot",
     }
+
+
+def test_funnel_attribution_decision_tree() -> None:
+    from cpa_core.mobile_mcp import diagnose_application_funnel
+
+    # <5 samples -> insufficient
+    d_small = diagnose_application_funnel([{"stage_reached": "no_reply"}] * 3)
+    assert d_small["diagnosis_code"] == "insufficient_samples"
+    assert d_small["evidence_status"] == "insufficient"
+
+    # Low screen pass + hard gate flags -> adverse + pivot
+    d_adverse = diagnose_application_funnel(
+        [{"stage_reached": "screen_rejected", "hard_gate_flags": ["degree_master_only"]}] * 5
+    )
+    assert d_adverse["diagnosis_code"] == "hard_gate_adverse"
+    assert d_adverse["evidence_status"] == "adverse"
+    assert "intel_skill_graph" in d_adverse["recommended_tools"]
+
+    # Low screen pass, no hard gates -> 2-week recoverable resume rewrite
+    d_recov = diagnose_application_funnel([{"stage_reached": "no_reply", "hard_gate_flags": []}] * 6)
+    assert d_recov["diagnosis_code"] == "resume_recoverable_2w"
+    assert d_recov["evidence_status"] == "verified"
+
+    # Good screen pass, low interview conversion -> interview_gap
+    d_int = diagnose_application_funnel(
+        [{"stage_reached": "interview_1"}] * 4 + [{"stage_reached": "no_reply"}] * 2
+    )
+    assert d_int["diagnosis_code"] == "interview_gap"
+    assert d_int["evidence_status"] == "verified"
