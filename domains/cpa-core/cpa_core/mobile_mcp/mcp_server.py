@@ -22,6 +22,7 @@ try:
 except ImportError:
     from mcp.server.fastmcp import FastMCP as _MCPServer  # type: ignore[no-redef]
 
+from cpa_core.mobile_mcp.resume_tailor import diagnose_resume_against_jd
 from cpa_core.mobile_mcp.school_context import SchoolContextInterpreter
 from cpa_core.mobile_mcp.store import PrivateWorkbenchStore
 
@@ -69,6 +70,38 @@ def build_cpa_private_mcp_server(
         """Query the server-bound owner's private personal knowledge graph (subgraph 4, aligned to :Skill)."""
         res = store.query_personal_graph(bound_owner, target_role_id=target_role_id)
         return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    def cpa_diagnose_resume(target_jd_text: str = "", target_role: str = "") -> str:
+        """Run a strict no-fabrication fact-boundary diff between the owner's confirmed resume and a target JD."""
+        wb = store.get_workbench_profile(bound_owner, include_resume_summary=True)
+        res = diagnose_resume_against_jd(
+            profile=wb.get("profile"),
+            target_jd_text=target_jd_text,
+            target_role=target_role,
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    def cpa_record_learning_and_mock(
+        record_type: str = "mock_interview",
+        topic: str = "",
+        summary: str = "",
+        weaknesses: str = "",
+        next_actions: str = "",
+    ) -> str:
+        """Persist an owner-bound learning project, mock interview, or self-reflection record with weaknesses."""
+        weak_list = [w.strip() for w in weaknesses.split(";") if w.strip()] if weaknesses else []
+        next_list = [a.strip() for a in next_actions.split(";") if a.strip()] if next_actions else []
+        rec = store.record_learning_or_mock(
+            owner_key=bound_owner,
+            record_type=record_type,
+            topic=topic,
+            summary=summary,
+            weaknesses=weak_list,
+            next_actions=next_list,
+        )
+        return json.dumps(rec, ensure_ascii=False, indent=2)
 
     return mcp
 

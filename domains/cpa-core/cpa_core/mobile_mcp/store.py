@@ -66,6 +66,18 @@ class PrivateWorkbenchStore:
                     evidence_source TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (owner_key, entity_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS cpa_learning_mock_records (
+                    record_id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL,
+                    record_type TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    weaknesses_json TEXT NOT NULL DEFAULT '[]',
+                    next_actions_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_cpa_learning_owner ON cpa_learning_mock_records(owner_key, created_at DESC);
                 """
             )
 
@@ -205,3 +217,70 @@ class PrivateWorkbenchStore:
             "aligned_skill_ids": aligned_skills,
             "entities": entities,
         }
+
+    def record_learning_or_mock(
+        self,
+        *,
+        owner_key: str,
+        record_type: str,
+        topic: str,
+        summary: str,
+        weaknesses: list[str] | None = None,
+        next_actions: list[str] | None = None,
+    ) -> dict[str, Any]:
+        import uuid
+
+        clean_type = record_type.strip().lower()
+        if clean_type not in {"project", "mock_interview", "reflection"}:
+            clean_type = "mock_interview"
+        rec_id = f"lrn_{uuid.uuid4().hex[:12]}"
+        now = _utc_now_iso()
+        clean_weak = [w.strip() for w in (weaknesses or []) if w.strip()]
+        clean_next = [a.strip() for a in (next_actions or []) if a.strip()]
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO cpa_learning_mock_records
+                    (record_id, owner_key, record_type, topic, summary, weaknesses_json, next_actions_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rec_id,
+                    owner_key,
+                    clean_type,
+                    topic.strip() or "Untitled Session",
+                    summary.strip(),
+                    json.dumps(clean_weak, ensure_ascii=False),
+                    json.dumps(clean_next, ensure_ascii=False),
+                    now,
+                ),
+            )
+        return {
+            "record_id": rec_id,
+            "owner_bound": True,
+            "record_type": clean_type,
+            "topic": topic.strip() or "Untitled Session",
+            "summary": summary.strip(),
+            "weaknesses": clean_weak,
+            "next_actions": clean_next,
+            "created_at": now,
+        }
+
+    def list_learning_or_mock(self, owner_key: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM cpa_learning_mock_records WHERE owner_key = ? ORDER BY created_at DESC LIMIT ?",
+                (owner_key, limit),
+            ).fetchall()
+        return [
+            {
+                "record_id": r["record_id"],
+                "record_type": r["record_type"],
+                "topic": r["topic"],
+                "summary": r["summary"],
+                "weaknesses": json.loads(r["weaknesses_json"] or "[]"),
+                "next_actions": json.loads(r["next_actions_json"] or "[]"),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]

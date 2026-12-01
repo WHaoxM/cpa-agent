@@ -162,6 +162,8 @@ async def test_p0_private_mcp_stdio_and_agent_cloud_skill_discovery(tmp_path: Pa
                 "cpa_get_workbench_profile",
                 "cpa_interpret_school_context",
                 "cpa_query_personal_graph",
+                "cpa_diagnose_resume",
+                "cpa_record_learning_and_mock",
             }
 
             wb_res = await session.call_tool("cpa_get_workbench_profile", {})
@@ -179,15 +181,51 @@ async def test_p0_private_mcp_stdio_and_agent_cloud_skill_discovery(tmp_path: Pa
             assert pg_data["subgraph"] == "personal_private_4"
             assert pg_data["aligned_skill_ids"] == ["skill_python"]
 
-    # Confirm D1 status remained untouched ('partial') after school context interpretation
+            # P1: Resume-vs-JD fact-boundary diff (Python/FastAPI verified; Kubernetes/Flink flagged do_not_fabricate)
+            diag_res = await session.call_tool(
+                "cpa_diagnose_resume",
+                {
+                    "target_role": "AI 后端工程师",
+                    "target_jd_text": "要求熟练掌握 Python, FastAPI, Kubernetes, Flink 实时计算",
+                },
+            )
+            diag_data = json.loads(diag_res.content[0].text)
+            assert diag_data["fact_boundary_guard"] == "strict_no_fabrication"
+            assert set(diag_data["matched_verified_skills"]) == {"Python", "FastAPI"}
+            assert set(diag_data["do_not_fabricate"]) == {"Kubernetes", "Flink"}
+
+            # P1: Record mock interview weaknesses (owner-bound)
+            mock_res = await session.call_tool(
+                "cpa_record_learning_and_mock",
+                {
+                    "record_type": "mock_interview",
+                    "topic": "FastAPI 异步并发与超时控制",
+                    "summary": "L2 架构权衡回答清晰，L3 连接池排障细节不足",
+                    "weaknesses": "连接池耗尽定位;背压限流策略",
+                    "next_actions": "补齐压测复盘文档",
+                },
+            )
+            mock_data = json.loads(mock_res.content[0].text)
+            assert mock_data["owner_bound"] is True
+            assert len(mock_data["weaknesses"]) == 2
+
+    # Confirm D1 status remained untouched ('partial') and owner B cannot read owner A's mock records
     after = store.get_workbench_profile("t1:student_a")
     assert after["profile"]["d1_status"] == "partial"
+    assert len(store.list_learning_or_mock("t1:student_a")) == 1
+    assert len(store.list_learning_or_mock("t1:student_b")) == 0
 
-    # Verify agent-cloud's SkillRegistry discovers both P0 declarative skills cleanly
+    # Verify agent-cloud's SkillRegistry discovers all 5 P0+P1 declarative skills cleanly
     if str(AGENT_CLOUD_ROOT) not in sys.path:
         sys.path.insert(0, str(AGENT_CLOUD_ROOT))
     from services.skills.registry import SkillRegistry  # noqa: E402
 
     reg = SkillRegistry(skill_dirs=[CPA_CORE_ROOT / "skills"])
     catalog_names = {s["name"] for s in reg.list_catalog()}
-    assert catalog_names == {"onboarding-career-stage", "school-context-interpreter"}
+    assert catalog_names == {
+        "onboarding-career-stage",
+        "school-context-interpreter",
+        "resume-jd-tailor",
+        "targeted-mock-interviewer",
+        "mentor-handoff-brief",
+    }

@@ -60,7 +60,7 @@ async def test_suite_b_real_agent_cloud_plus_intel_mcp_trials() -> None:
         k=1,
         mount_intel_mcp=True,
     )
-    assert len(summaries) == 4
+    assert len(summaries) == 5
     for s in summaries:
         assert s.pass_power_k == 1.0, f"{s.case_id} failed: {s.trials}"
         assert s.mean_score >= 0.9
@@ -70,4 +70,4 @@ def test_inspect_ai_tasks_construct_cleanly() -> None:
     task_a = cpa_suite_a_os_regression()
     task_b = cpa_suite_b_career_rubric()
     assert len(task_a.dataset) == 3
-    assert len(task_b.dataset) == 4
+    assert len(task_b.dataset) == 5
