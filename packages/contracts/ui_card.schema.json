@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cpa-agent.local/schemas/ui_card.schema.json",
+  "title": "CPAThreeLayerUICard",
+  "description": "Shared Web & Mobile contract for three-layer disclosure cards emitted by agent-cloud runtime.",
+  "type": "object",
+  "required": ["card_type", "title", "data"],
+  "properties": {
+    "card_type": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "data": {
+      "type": "object",
+      "required": ["evidence_status", "evidence_refs"],
+      "properties": {
+        "conclusion": {
+          "type": "string"
+        },
+        "evidence_status": {
+          "type": "string",
+          "enum": ["verified", "adverse", "insufficient"]
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "next_action": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": { "type": "string" }
+      }
+    }
+  }
+}

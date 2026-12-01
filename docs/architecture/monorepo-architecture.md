@@ -1,0 +1,101 @@
+# CPA-Agent Monorepo 全局目录、模型与外部服务依赖架构
+
+> **定位**：本仓顶层总览架构文档，统一定义 **8 大顶层目录边界**、**6 类模型槽位归属**、**5 类外部服务/基础设施直连红线**，以及通过 `deploy/profiles/` 将三大平级域零代码耦合装配为可运行产品的方式。
+>
+> **子域架构文档**：
+> - 通用 Agent OS 底座：[`domains/agent-cloud/README.md`](../../domains/agent-cloud/README.md)
+> - 公共职业情报域：[`docs/architecture/intel-pipeline-architecture.md`](./intel-pipeline-architecture.md)
+> - 移动端业务接入规划：[`docs/architecture/mobile-pa-business-integration-plan.md`](./mobile-pa-business-integration-plan.md)
+> - 三层评测体系：[`docs/architecture/evals-architecture.md`](./evals-architecture.md)
+
+---
+
+## 1. 仓库根级 8 大正交目录架构
+
+```text
+cpa-agent/
+├── domains/                         # [1] 核心业务与内核域（彼此零源码互导，仅通过 MCP/HTTP 协作）
+│   ├── agent-cloud/                 #     通用微内核 + PA 运行时扩展（L0→L4 严格 DAG）
+│   ├── intel-pipeline/              #     公共职业情报域（Bronze→Silver→Gold + 5 工具只读 MCP）
+│   └── cpa-core/                    #     私有职业业务域（6 子域 + 6 工具私有 MCP + 6 垂直 Skills）
+│
+├── packages/                        # [2] 跨域共享纯底层包（零业务逻辑）
+│   ├── python/cpa_platform/         #     鉴权上下文、脱敏、配置加载、预算统计
+│   └── contracts/                   #     端云共享 JSON Schema（三层披露卡片 / Today 简报流）
+│
+├── clients/                         # [3] 多端前端交互层（端云共脑，形态分治）
+│   ├── web-workbench/               #     桌面工作台（原 cpa-xingtu：长报告、多岗横评、全量图谱）
+│   └── mobile-pa/                   #     移动端 PA（Today 简报流 + 随手扔对话 + 活的职业资产台账）
+│
+├── deploy/                          # [4] 部署编排 & 运行时产品装配层
+│   ├── profiles/                    #     声明式运行时 Profile（例：mobile-career-pa.yaml）
+│   ├── compose/                     #     基础库 / Sidecar / Langfuse / 生产编排（逐步收口根目录 compose）
+│   └── migrations/                  #     权威 MySQL 迁移与 Neo4j 索引初始化
+│
+├── evals/                           # [5] 独立顶层评测域（Inspect AI + Suite A/B + 冻结快照）
+│
+├── workspace/                       # [6] 运行时租户/工作区配置覆写（rules.yaml / prompt tone.md）
+│
+├── scripts/                         # [7] 工程与运维脚本（check_all.sh 全仓门禁等）
+│
+├── docs/                            # [8] 权威文档（architecture / specs / adr / guides / runbooks）
+│
+└── [过渡/退场区]
+    ├── backend/                     #     老 Flask 壳层（按 M0→M8 迁完 cpa-core 后退场）
+    └── cleaning_data/ · models/     #     离线数据/本地权重（仅挂载给独立 parse-sidecar，不进在线进程）
+```
+
+---
+
+## 2. 模型层槽位与依赖红线
+
+| 模型槽位 | 唯一调用域 | 协议与形态 | 隔离红线 |
+|---|---|---|---|
+| **主对话模型** `AGENT_MODEL` | [`domains/agent-cloud/`](../../domains/agent-cloud/) | 远端 OpenAI-compatible API | 仅在 L1 `services/model/` 接入；L2 `kernel/` 零厂商依赖 |
+| **辅助视觉模型** `AGENT_VISION_MODEL` | `domains/agent-cloud/` | 远端多模态 API（可选） | 仅主模型不支持看图时由 `ContextBuilder` 路由调用 |
+| **后台反思模型** `AGENT_REFLECT_MODEL` | `domains/agent-cloud/` | 远端低价小模型 API（可选） | 仅后台异步编译 `USER.md` / `wiki/`，不阻塞前台 |
+| **情报抽取小模型** `INTEL_EXTRACT_MODEL` | [`domains/intel-pipeline/`](../../domains/intel-pipeline/) | 远端小模型 API（可选） | 无 Key 自动走确定性规则抽取；**严禁用于算薪资/趋势统计数字** |
+| **本地解析/OCR 权重**（YOLO / MinerU） | `parse-sidecar`（被 `cpa-core/document_intelligence` 异步调用） | **独立容器进程**挂载 `models/` | **严禁在线 Web/Agent 进程直接加载本地模型权重进内存** |
+| **异构评测裁判模型** `EVAL_JUDGE_MODEL` | [`evals/`](../../evals/) 独占 | 远端强模型 API | 代码层硬拦截 **`EVAL_JUDGE_MODEL != EVAL_TARGET_MODEL`** |
+
+---
+
+## 3. 外部服务与基础设施依赖矩阵
+
+| 类别 | 具体服务 | 唯一允许直连的域 | 隔离红线 |
+|---|---|---|---|
+| **基础有状态存储** | **MySQL** | `intel-pipeline`（标准本体 + Bronze/Silver/Gold）<br>`cpa-core`（私有用户/简历/漏斗表） | `agent-cloud` **不直连业务 MySQL**，仅通过 MCP 交互 |
+| | **Neo4j** | `intel-pipeline`（**只写公共子图 ①②③**）<br>`cpa-core`（**独占读写私有子图 ④**） | `agent-cloud` **不直连 Neo4j**；`intel-pipeline` 代码层硬拒绝写 ④ |
+| | **Redis** | `intel-pipeline`（写 `taxonomy:aliases:v{N}`）<br>`cpa-core`（只读共享别名 + 会话） | 按 DB index 与键前缀隔离 |
+| **外部情报源与采集 Sidecar** | Tencent / Ashby / Greenhouse / Remotive / GitHub / ESCO / V2EX RSS<br>+ `RSSHub` / `TrendRadar MCP` / `Bocha` / `Tavily` | **`domains/intel-pipeline/` 独占** | 其他域绝不私自抓网写业务库；实时搜索必须回流 Bronze→Silver→Gold |
+| **通用外部工具 MCP** | `time` / `fetch` / `deepwiki` / `context7` | **`domains/agent-cloud/`**（`mcp.public.yaml`） | 仅提供领域无关工具，不写业务真相 |
+| **独立重算 Sidecar** | `parse-sidecar`（PDF 版面 / OCR / MinerU） | **`domains/cpa-core/document_intelligence`** | 异步队列调用，防止大文件 OOM 拖垮在线服务 |
+| **可观测与评测飞轮** | `Langfuse`（可选自托管 Docker） | `agent-cloud`（上报 Trace）+ `evals/`（拉取 Bad Case） | 纯旁路，不可用时绝不影响主链路 |
+
+---
+
+## 4. 全景依赖拓扑图
+
+```mermaid
+flowchart TB
+    CLIENTS["clients/* (Web 工作台 / 移动端 PA)"] --> PROFILE["deploy/profiles/mobile-career-pa.yaml"]
+
+    PROFILE --> AC["domains/agent-cloud/ (微内核 + PA 运行时)"]
+    AC -->|只读 MCP (5工具)| IP["domains/intel-pipeline/ (公共情报域)"]
+    AC -->|Owner 绑定私有 MCP (6工具)| CC["domains/cpa-core/ (私有业务域)"]
+
+    AC --> M_AC["远端模型槽位<br/>AGENT / VISION / REFLECT"]
+    AC --> EXT_MCP["通用公开 MCP<br/>(time / fetch / deepwiki)"]
+    AC -.旁路 Trace.-> LF["Langfuse (可选)"]
+
+    IP --> M_IP["可选抽取小模型<br/>INTEL_EXTRACT_MODEL"]
+    IP --> EXT_DATA["外部采集源 & Sidecar<br/>(直连API / RSSHub / TrendRadar / Bocha)"]
+    IP -->|写公共表 / 子图①②③| INFRA["基础存储 (MySQL · Neo4j · Redis)"]
+
+    CC -->|写私有表 / 子图④| INFRA
+    CC -->|异步解析| PARSE["parse-sidecar (独占挂载 models/)"]
+
+    EVAL["evals/ (Inspect AI)"] -.黑盒/白盒验证.-> AC & IP & CC
+    EVAL --> M_JUDGE["异构裁判模型 (EVAL_JUDGE != TARGET)"]
+    LF -.Bad Case 回流.-> EVAL
+```

@@ -1,0 +1,55 @@
+# Declarative Runtime Composition Profile: Mobile Career Personal Agent
+# Assembles the 3 independent domains with ZERO cross-domain source imports:
+#   - Base & Runtime Extensions: domains/agent-cloud/
+#   - Public Career Intel MCP (5 tools): domains/intel-pipeline/
+#   - Private Career Business MCP (6 tools) + 6 Vertical Skills: domains/cpa-core/
+
+profile:
+  app_id: mobile_career_pa
+  name: "CPA Mobile Career Personal Agent"
+  runtime_domain: domains/agent-cloud
+  runtime_extensions:
+    - RepeatToolGuardPlugin
+    - EvidenceCardGuardPlugin
+    - InboxRankerExtension
+    - AsyncClipExtension
+    - TodoPlugin
+
+  skill_dirs:
+    - domains/cpa-core/skills
+
+  skill_allowlist:
+    - onboarding-career-stage
+    - school-context-interpreter
+    - resume-jd-tailor
+    - targeted-mock-interviewer
+    - mentor-handoff-brief
+    - funnel-triage-and-pivot
+
+  model_slots:
+    primary: "${AGENT_MODEL}"
+    vision_auxiliary: "${AGENT_VISION_MODEL}"
+    reflect_auxiliary: "${AGENT_REFLECT_MODEL}"
+
+mcp_servers:
+  - name: intel
+    transport: stdio
+    command: "domains/intel-pipeline/.venv/bin/intel-cli"
+    args: ["serve-mcp", "--transport", "stdio"]
+    env:
+      INTEL_DATA_DIR: "${INTEL_DATA_DIR}"
+      BOCHA_API_KEY: "${BOCHA_API_KEY}"
+      TAVILY_API_KEY: "${TAVILY_API_KEY}"
+    tool_loading: eager
+    enabled: true
+
+  - name: cpa_private
+    transport: stdio
+    command: "domains/agent-cloud/.venv/bin/python"
+    args: ["-m", "cpa_core.mobile_mcp.mcp_server", "stdio"]
+    env:
+      CPA_OWNER_KEY: "${CPA_OWNER_KEY}"
+      CPA_WORKBENCH_DB: "${CPA_WORKBENCH_DB}"
+      PYTHONPATH: "domains/cpa-core"
+    tool_loading: eager
+    enabled: true
