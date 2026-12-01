@@ -622,6 +622,14 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 - **原页面回读**：用未有历史的新合成学生从原「自动处理」提交 `run_c5476f5e6bba4d42a12a81a265f993dd`。在原生仍为 `running` 时已从 MySQL 看到专属线程和阶段绑定；POST 仍丢失，仅 GET 找回 `trn_b5c1f4c0b1b740c9`，MySQL 只有一次认领和一次记账（893 token）。重新打开同一页面可见「青瓦回读」，未保存业务成果。所有案例最终共四个原生回合，回读和重复投递均没增加回合。此轮页面用 Playwright MCP，browser-use CLI daemon 仍不可用。
 - **限制与清理**：上述恢复发生在原 worker 仍持有合法认领时。进程崩溃前的绑定可保留，但跨 worker 认领、迟到回执的人工/自动结算机制、实际供应商不返 usage 仍未验收，不把这些路径算作已接管。无证据时保持原任务待核对。257 条冻结 Flask 路由逐条一致；隔离进程、两个合成账号、四个 run/会话、检查点、Redis 与专属 SQLite 已清理。
 
+**切片 H：原 worker 退出、租约自然过期后的只读接管**。
+
+- **权威边界**：投递前，由 MySQL 在同一 owner/run/契约版本/计划/步骤和有效 claim 下把原预算授权与摘要持久化。租约到期时，派发器只对仍为 `running`、单个已绑定 QA 步骤、授权快照可校验且未请求取消的任务开放重新认领，其他不确定的进行中步骤继续走原 `needs_reconciliation`。替换 worker 在进入 LangGraph 驱动前只用原绑定 GET 并核验回执；它不能建原生线程、重发 POST 或切回旧模型。用现有结算方法完成原步骤，才允许正常收尾。旧版只有引用摘要而没有原授权正文的绑定不是接管依据；契约、运行发布或账号授权变化也不自动完成。
+- **主链路**：从原 Vue「自动处理」新建 `run_bef4e992bf8f46e197ebb948ef42c31b`。隔离测试只缩短 Celery 初始认领及续租到 45 秒，并在专用候选的真实终态后暂扣原 POST 响应，不改数据库、模型或输出；真实 Qwen 及宿主回执已写在原生 `trn_43ea0e2ca6334eca`。核对 MySQL 仍是原 claim 的运行中步骤后终止该进程。新 worker 等 MySQL 租约自然过期，由原派发器针对同一 run 恢复，回读旧回合完成任务。原页面重开同一会话可见「云杉接管回执」。只计划一次、步骤尝试一次，认领两次；MySQL 真实用量 951 token，SQLite 同一线程只有这一次模型回合。没有写入业务成果。
+- **直接重投对照**：另一新任务 `run_1c06465965674234a740440d906e8891` 同样真实完成原生回合后终止原进程。自然过期后把同一 run 原样交给真实 Celery（不走预派发），首次认领报 `run event sequence changed concurrently`；事务回滚，仍是原认领与事件 5。修复为同一事务记录重排事件后刷新锁定行的游标，再做新认领。再次重投原 run 后事件 1–10 连续，原步骤尝试仍一次、只记同一回合 `trn_e8d34531b53e41ea` 的 870 token。这里验证的是一次明确的 broker 重投，未运行整库 Beat，也不把 Redis 默认可见超时算作已验收。
+- **旧绑定对照**：在 `32f632a9` 启动原任务 `run_afa316aebf78477bb1d38feba8cffb8f`，原生已完成且有 967 token 但原 worker 在结算前终止，保留原默认续租 900 秒自然过期。现派发器保护仅有摘要的旧绑定，不重新执行、不记零，仍停在 `needs_reconciliation`。不外推其他中止阶段、取消/改目标并发、实际供应商未返用量或回执永久缺失的自动恢复。
+- **收尾**：冻结的 257 条 Flask 路由逐条一致；Playwright MCP 验收原页面，browser-use CLI 未通过 daemon 检查。已停止本轮隔离进程，清理两个合成账号、三个 run/会话、检查点、专属 SQLite、Redis 及由三次真实退出留下的同运行号未确认投递。不部署、不推送。
+
 **切片 C：带附件 Ask 的共存实证（`446dd3e4`）**。在旧路径和候选同启的隔离环境中，给配置中的学生用原 Vue `2212a11` 学习页记录新合成章节，从原 AI 助手显式引用 `career://me/learning-progress`，再用原文件输入上传一份合成 TXT。实际 `POST /api/agent/files` 返回 owner/session 下的 `ready`；文件事件重读连续返回 `queued → ingesting → ready`。同一次 Ask 请求同时带原学习引用、`attachment_ids` 和 document part；原 `supervisor` 用真实 Qwen 给出只存在于文件中的第二行「雪松档案-LK42-e22f53183」，刷新仍显示同一答复。此处是完整短 TXT 的内联，不是工具分页或异步 OCR 验收。
 
 - **原有权威**：MySQL 中 `file_33f9ff6c7c884071a20077fce0ea9ba9` 的原字节 SHA-256 为 `57549b6f43e4b1b4566ef6721a77342030786a6841849f2bdd2b9ec4960703ad`；文件、chunk/excerpt/full_text、`session_resource` 挂载及 `session_6adf270eb3ba` 的两条消息均与同一账号对应。另一合成账号读文件、事件、会话均 403。候选正常监听，但没有原生 thread/turn/事件写入，也没有 Redis 原生回合绑定，证明这个同时带学习引用的请求未被候选接走。257 条路由逐条相同；合成账号、文件字节/侧车文件/挂载文件、测试记录和 Redis 会话已回收。
@@ -659,7 +667,7 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
 | 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；已切的只是上述显式引用，默认 Ask、历史预算和回退仍依赖旧运行时。 |
-| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证启动前暂停、恢复和显式保存原计划；旧任务的运行中安全点、故障接管、followup 与候选执行尚未同等替换。不换队列、不导入 SQLite。 |
+| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证启动前/运行中暂停与恢复、显式保存，以及单个无资料步骤带预算、回执丢失及持原授权过期后的只读接管；带资料、多步骤工具、其他故障接管及完整 followup 仍未等效。不换队列、不导入 SQLite。 |
 | 媒体、语音、报告/规划/职业探索 | 原媒体仍负责上传、解析、挂载和回访；只有上述隔离候选可消费单份有界 TXT。超预算文本的连续授权读取、语音、OCR、完整媒体生命周期和报告/规划/职业探索仍依赖原服务；没有逐项同等替换，不能删除原模块。 |
 
 **收尾和限度**：文中的页面及接口观察来自独立 Playwright MCP；独立 browser-use CLI 诊断仍无 daemon 和浏览器连接，不视作双工具验收通过。隔离进程、合成账号、MySQL 会话/任务/事件/检查点及 Redis 会话/任务结果已回收；最后一轮复用的 SQLite 已清掉该轮确切 thread、turn、事件、审计和全文索引。受文件清理限制，M8 专属 SQLite 子目录 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍在 `output/agent-cloud-m0-qa/m8-runtime`，Python 3.11 环境暂用于后续阶段。默认旧运行时未切换，不部署、不推送。

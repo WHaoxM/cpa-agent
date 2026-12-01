@@ -127,6 +127,13 @@ class AgentRunExecutor:
                 run_id, student_id=claimed_student_id,
             )
             current_contract = self._task_contract(current_run)
+            readback = (self.repository.candidate_readback_for_claim(
+                run_id, student_id=claimed_student_id, claim_token=claim_token,
+            ) if current_run["status"] == "running" else None)
+            if readback is not None and self._take_over_bound_step(
+                current_run, current_contract, readback, run_id, student_id, claim_token,
+            ):
+                return self.repository.get_for_owner(run_id, student_id=student_id)
             resume_seq = self.repository.latest_resume_event_seq(
                 run_id, student_id=claimed_student_id, claim_token=claim_token,
             )
@@ -167,6 +174,40 @@ class AgentRunExecutor:
                         f"Agent run executor returned before durable settlement: {final['status']}"
                     )
                 return final
+
+    def _take_over_bound_step(self, run, contract, readback, run_id, student_id, claim_token) -> bool:
+        """Read the original active phase before consulting an interrupted graph checkpoint."""
+        from .expert_capabilities import CapabilitySelectionError, resolve_explicit_capability
+        from .resource_access_policy import explicitly_forbids_personal_reads, validate_no_read_plan
+
+        plan = run.get("current_plan") or {}
+        steps = plan.get("steps") or []
+        release = (plan.get("metadata") or {}).get("runtime_release") or {}
+        binding = readback["binding"]
+        snapshot = self.repository.get_input_snapshot_for_owner(run_id, student_id=student_id)
+        try:
+            capability = resolve_explicit_capability(snapshot)
+        except CapabilitySelectionError:
+            capability = None
+        if (contract is None or contract.reads or contract.writes or capability is None
+                or capability.execution_pipeline != "student_task_v1"
+                or not explicitly_forbids_personal_reads(snapshot.get("message"), contract.constraints)
+                or not validate_no_read_plan(capability, steps)
+                or steps[0]["step_index"] != readback["step_index"]
+                or steps[0]["status"] != "running"
+                or not isinstance(release.get("cloud_task_step"), dict)):
+            self.repository.finish_step(
+                run_id, student_id=student_id, plan_version=int(run["current_plan_version"]),
+                step_index=int(readback["step_index"]), outcome="needs_reconciliation",
+                result={"candidate_step": binding}, error_code="candidate_takeover_scope_changed",
+                expected_contract_revision=contract.revision if contract else None, claim_token=claim_token,
+            )
+            return True
+        return self._execute_step(
+            run_id, student_id, claim_token, snapshot, plan, steps[0], Blackboard(),
+            session_id=str(run.get("session_id") or ""), task_contract=contract,
+            task_token_cap=binding["grant"]["total"], candidate_readback=binding,
+        )
 
     def _build_graph(self, checkpointer, run_id: str, student_id: str, claim_token: str):
         from langgraph.graph import END, START, StateGraph
@@ -938,7 +979,8 @@ class AgentRunExecutor:
     def _execute_step(self, run_id, student_id, claim_token, snapshot, plan, step, board,
                       *, session_id: str, task_contract: Optional[TaskContract] = None,
                       task_token_cap: Optional[int] = None,
-                      task_usage: Optional[Dict[str, Any]] = None) -> bool:
+                      task_usage: Optional[Dict[str, Any]] = None,
+                      candidate_readback: Optional[Dict[str, Any]] = None) -> bool:
         from .modes import InteractionMode
         from .plan import build_plan_packets
 
@@ -976,13 +1018,14 @@ class AgentRunExecutor:
             capability_id=_capability_skill_registry_id(capability),
         )
         packet = packets[int(step["step_index"]) - 1]
-        self.repository.start_step(
-            run_id,
-            student_id=student_id,
-            plan_version=int(plan["plan_version"]),
-            step_index=int(step["step_index"]),
-            claim_token=claim_token,
-        )
+        if candidate_readback is None:
+            self.repository.start_step(
+                run_id,
+                student_id=student_id,
+                plan_version=int(plan["plan_version"]),
+                step_index=int(step["step_index"]),
+                claim_token=claim_token,
+            )
         from .tool_event_contract import ToolEventContext
 
         event_context = ToolEventContext(
@@ -993,7 +1036,7 @@ class AgentRunExecutor:
             plan_version=int(plan["plan_version"]),
             contract_revision=(task_contract.revision if task_contract else 0),
             step_index=int(step["step_index"]),
-            attempt=int(step.get("attempts") or 0) + 1,
+            attempt=int(step.get("attempts") or 0) + (1 if candidate_readback is None else 0),
             allowed_tool_names=frozenset(_RUN_QA_TOOL_ALLOWLIST),
         )
 
@@ -1085,7 +1128,8 @@ class AgentRunExecutor:
             with capture_usage_ledger(
                 "agent_run_step", turn_token_cap=call_cap,
                 session_id=session_id or None, student_id=student_id,
-                **self._task_usage_ledger_options(task_contract, task_usage),
+                **(self._task_usage_ledger_options(task_contract, task_usage) if candidate_readback is None
+                   else {"model_call_cap": 1, "tool_call_cap": 0}),
             ) as usage_ledger:
                 if no_personal_reads:
                     clarification = no_read_clarification(
@@ -1130,7 +1174,16 @@ class AgentRunExecutor:
                         plan_step_id=f"{run_id}:{plan['plan_version']}:{step['step_index']}",
                     )
                     candidate_release = runtime_release.get("cloud_task_step")
-                    if candidate_release is not None:
+                    if candidate_readback is not None:
+                        from agent_cloud_integration.task_worker import recover_step
+
+                        output = recover_step(
+                            request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
+                            student_id=student_id, session_id=session_id, binding=candidate_readback,
+                            release=candidate_release,
+                            claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
+                        )
+                    elif candidate_release is not None:
                         from agent_cloud_integration.task_worker import execute_step
 
                         output = execute_step(
@@ -1549,7 +1602,9 @@ class AgentRunExecutor:
             # tools are reads. Never use this branch for business-write roles.
             from agent_cloud_integration.transport import CloudTaskOutcomeUnknown
 
-            outcome_unknown = isinstance(exc, CloudTaskOutcomeUnknown)
+            outcome_unknown = (isinstance(exc, CloudTaskOutcomeUnknown)
+                               or (candidate_readback is not None
+                                   and _safe_error_code(exc) not in _TASK_BUDGET_STOP_REASONS))
             if outcome_unknown and isinstance(usage_ledger, dict) and not usage_ledger.get("stop_reason"):
                 usage_ledger["stop_reason"] = "turn_token_usage_unverified"
             model_usage = _project_step_model_usage(usage_ledger)
@@ -1561,8 +1616,9 @@ class AgentRunExecutor:
                     step_index=int(step["step_index"]),
                     outcome="needs_reconciliation" if outcome_unknown else "failed",
                     result={"reply_candidate_unverified": "", "verified_facts": [],
-                            **({"candidate_step": usage_ledger["candidate_step"]}
-                               if isinstance(usage_ledger, dict) and usage_ledger.get("candidate_step") else {}),
+                            **({"candidate_step": recovered_binding} if (recovered_binding := (
+                                (usage_ledger or {}).get("candidate_step") or candidate_readback
+                            )) else {}),
                             "source_reads": [], "tool_calls": _safe_tool_call_cards(
                                 (locals().get("output") or {}).get("tool_calls")
                                 if isinstance(locals().get("output"), dict) else [],

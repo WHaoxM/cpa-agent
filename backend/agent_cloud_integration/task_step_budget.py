@@ -18,6 +18,20 @@ def grant_digest(grant):
     return sha256(json.dumps(grant, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def phase_key(run_id, revision, plan_version, step_index):
+    return sha256(f"{run_id}:{revision}:{plan_version}:{step_index}".encode()).hexdigest()
+
+
+def validate_binding(binding, *, phase):
+    if (not isinstance(binding, dict) or set(binding) != {"thread_id", "phase", "grant_sha256", "grant"}
+            or not isinstance(binding["thread_id"], str)
+            or not re.fullmatch(r"thr_[a-f0-9]{16}", binding["thread_id"])
+            or binding["phase"] != phase or validate_grant(binding["grant"])["phase"] != phase
+            or binding["grant_sha256"] != grant_digest(binding["grant"])):
+        raise ValueError("invalid task step readback binding")
+    return binding
+
+
 def validate_grant(value):
     caps = {"input": 1_000_000, "output": 2048, "total": 3_000_000}
     if (not isinstance(value, dict) or set(value) != {*caps, "phase", "model", "tokenizer"}

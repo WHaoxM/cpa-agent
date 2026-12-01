@@ -2290,17 +2290,17 @@ class AgentRunRepository:
 
     def bind_candidate_step_dispatch(
         self, run_id: str, *, student_id: str, plan_version: int, step_index: int,
-        expected_contract_revision: int, claim_token: str, binding: Mapping[str, str],
+        expected_contract_revision: int, claim_token: str, binding: Mapping[str, Any],
     ) -> None:
         """Record a private provider binding before dispatch, under the original claim."""
+        from agent_cloud_integration.task_step_budget import phase_key, validate_binding
+
         run_id = _run_id_value(run_id)
         student_id = _owner_value(student_id, field="student_id")
         self._validate_version_index(plan_version, step_index)
-        if (not claim_token or not isinstance(binding, Mapping)
-                or set(binding) != {"thread_id", "phase", "grant_sha256"}
-                or not re.fullmatch(r"thr_[a-f0-9]{16}", str(binding["thread_id"]))
-                or any(not re.fullmatch(r"[a-f0-9]{64}", str(binding[k])) for k in ("phase", "grant_sha256"))):
+        if not claim_token:
             raise ValueError("invalid candidate step binding")
+        validate_binding(binding, phase=phase_key(run_id, expected_contract_revision, plan_version, step_index))
         encoded, digest = _canonical_json({"candidate_step": dict(binding)}, max_bytes=_MAX_RESULT_BYTES)
         with self._utc_transaction() as conn:
             run = self._locked_run(conn, run_id=run_id, student_id=student_id)
@@ -2318,6 +2318,42 @@ class AgentRunRepository:
                 WHERE run_id=:run_id AND plan_version=:version AND step_index=:step_index
             """), {"result": encoded, "digest": digest, "run_id": run_id,
                    "version": plan_version, "step_index": step_index})
+
+    def _bound_candidate_readback(self, conn, run: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+        """Recognize exactly a started, proof-bound QA phase; never infer from status alone."""
+        from agent_cloud_integration.task_step_budget import phase_key, validate_binding
+
+        version = int(run["current_plan_version"] or 0)
+        revision = int(run["current_contract_revision"] or 0)
+        if (run["status"] != "running" or run["cancel_requested_at"] is not None
+                or not version or not revision):
+            return None
+        rows = conn.execute(text("""
+            SELECT step_index, role, status, result_json, result_sha256
+            FROM agent_run_step WHERE run_id=:run_id AND plan_version=:version LIMIT 2
+        """), {"run_id": run["run_id"], "version": version}).mappings().all()
+        if len(rows) != 1 or rows[0]["role"] != "qa" or rows[0]["status"] != "running":
+            return None
+        step = rows[0]
+        try:
+            value = _decode_json(step["result_json"], expected_type=dict, field="candidate dispatch")
+            _, digest = _canonical_json(value, max_bytes=_MAX_RESULT_BYTES)
+            if set(value) != {"candidate_step"} or digest != step["result_sha256"]:
+                return None
+            binding = validate_binding(value["candidate_step"], phase=phase_key(
+                run["run_id"], revision, version, step["step_index"],
+            ))
+        except (ValueError, AgentRunStoreError):
+            return None
+        return {"step_index": step["step_index"], "binding": binding}
+
+    def candidate_readback_for_claim(self, run_id: str, *, student_id: str, claim_token: str):
+        run_id = _run_id_value(run_id)
+        student_id = _owner_value(student_id, field="student_id")
+        with self._utc_transaction() as conn:
+            run = self._locked_run(conn, run_id=run_id, student_id=student_id)
+            self._assert_current_claim(conn, run_id, claim_token)
+            return self._bound_candidate_readback(conn, run)
 
     def finish_step(
         self,

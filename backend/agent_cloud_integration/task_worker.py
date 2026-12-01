@@ -36,9 +36,7 @@ def release_for_step(student_id, capability, steps, *, no_read_goal):
 def execute_step(*, request_binding, student_id, session_id, run_id, plan_version,
                  step_index, contract, task_usage, message, release,
                  claim_is_current, bind_dispatch):
-    from app.services.agent_runtime.budget import (
-        ContextWindowStatus, current_usage_ledger, record_model_call, require_turn_token_capacity,
-    )
+    from app.services.agent_runtime.budget import current_usage_ledger, require_turn_token_capacity
 
     ledger = current_usage_ledger()
     if (ledger is None or not contract or (contract.reads or contract.writes)
@@ -54,7 +52,7 @@ def execute_step(*, request_binding, student_id, session_id, run_id, plan_versio
               release["window"] - out - 256, release.get("model_input_cap") or release["window"])
     if out <= 0 or inp <= 0:
         raise RuntimeError("task_model_grant_mismatch")
-    phase = hashlib.sha256(f"{run_id}:{contract.revision}:{plan_version}:{step_index}".encode()).hexdigest()
+    phase = task_step_budget.phase_key(run_id, contract.revision, plan_version, step_index)
     grant = task_step_budget.validate_grant({
         "phase": phase, "input": inp, "output": out, "total": ledger["turn_token_cap"],
         "model": release["model"], "tokenizer": release["tokenizer"],
@@ -63,28 +61,62 @@ def execute_step(*, request_binding, student_id, session_id, run_id, plan_versio
         from app.services.agent_runtime.agent_run_store import AgentRunConflict
 
         raise AgentRunConflict("worker claim or account auth epoch changed before candidate dispatch")
-    client = LearningCloudClient(
+    client = _client(request_binding, student_id, session_id)
+
+    def remember(binding):
+        bind_dispatch(binding)
+        ledger["candidate_step"] = binding
+
+    native, receipt, recovered = client.execute_task(message=message, grant=grant, bind_dispatch=remember)
+    return _settle_receipt(native, receipt, recovered, grant, release, claim_is_current)
+
+
+def recover_step(*, request_binding, student_id, session_id, binding, release, claim_is_current):
+    """Use only the previously granted phase; this function cannot send a POST."""
+    from app.services.agent_runtime.budget import current_usage_ledger
+
+    ledger = current_usage_ledger()
+    grant = binding["grant"]
+    ledger["candidate_step"] = binding
+    if grant["model"] != release["model"] or grant["tokenizer"] != release["tokenizer"]:
+        raise CloudTaskOutcomeUnknown("candidate_task_grant_changed")
+    if not claim_is_current():
+        from app.services.agent_runtime.agent_run_store import AgentRunConflict
+
+        raise AgentRunConflict("worker claim or account auth epoch changed before candidate readback")
+    client = _client(request_binding, student_id, session_id)
+    native, receipt = client.read_task(binding=binding)
+    return _settle_receipt(native, receipt, True, grant, release, claim_is_current, takeover=True)
+
+
+def _client(request_binding, student_id, session_id):
+    return LearningCloudClient(
         os.environ.get("CPA_AGENT_CLOUD_LEARNING_ORIGIN", ""),
         os.environ.get("CPA_AGENT_CLOUD_LEARNING_TOKEN", ""),
         RequestScope(Principal(request_binding["principal_id"], student_id, request_binding["principal_source"]),
                      session_id=session_id),
         auth_epoch=request_binding["principal_auth_epoch"],
     )
-    def remember(binding):
-        bind_dispatch(binding)
-        ledger["candidate_step"] = binding
 
-    native, receipt, recovered = client.execute_task(message=message, grant=grant, bind_dispatch=remember)
+
+def _settle_receipt(native, receipt, recovered, grant, release, claim_is_current, *, takeover=False):
+    from app.services.agent_runtime.budget import (
+        ContextWindowStatus, current_usage_ledger, record_model_call, require_turn_token_capacity,
+    )
+
+    ledger = current_usage_ledger()
+    inp, out = grant["input"], grant["output"]
     if (not isinstance(receipt, dict) or receipt.get("grant") != task_step_budget.grant_digest(grant)
             or type(receipt.get("attempts")) is not int or receipt["attempts"] not in (0, 1)
             or receipt.get("output") != out):
         raise CloudTaskOutcomeUnknown("candidate_task_receipt_unknown")
     estimate = receipt.get("estimate")
     stop = receipt.get("stop")
-    phase_receipt = {**ledger["candidate_step"],
+    phase_receipt = {**{k: v for k, v in ledger["candidate_step"].items() if k != "grant"},
         "thread_id": native["thread_id"], "turn_id": native["turn_id"],
         "attempts": receipt["attempts"], "input_cap_tokens": inp,
         "requested_output_tokens": out, "readback": recovered,
+        **({"takeover": True} if takeover else {}),
     }
     if type(estimate) is int and 0 < estimate <= 3_000_000:
         phase_receipt["estimated_input_tokens"] = estimate

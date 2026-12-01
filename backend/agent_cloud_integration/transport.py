@@ -278,27 +278,45 @@ class LearningCloudClient:
             except (httpx.HTTPError, ValueError) as error:
                 raise CloudPilotUnavailable("候选会话未建立，未提交模型请求") from error
 
-            def checked(response, *, recovered):
-                response.raise_for_status()
-                payload = response.json()
-                receipt = json.loads(response.headers.get(task_step_budget.RECEIPT_HEADER, "null"))
-                if (not isinstance(payload, dict) or payload.get("thread_id") != thread_id
-                        or not isinstance(payload.get("turn_id"), str) or not _TURN.fullmatch(payload["turn_id"])
-                        or not isinstance(receipt, dict) or receipt.get("grant") != digest):
-                    raise ValueError("invalid bound task receipt")
-                return payload, receipt, recovered
-
-            bind_dispatch({"thread_id": thread_id, "phase": grant["phase"], "grant_sha256": digest})
+            binding = {"thread_id": thread_id, "phase": grant["phase"], "grant_sha256": digest,
+                       "grant": grant}
+            bind_dispatch(binding)
             try:
-                return checked(http.post(f"/v1/threads/{thread_id}/turns", json={
+                payload, receipt = self._checked_task_response(http.post(f"/v1/threads/{thread_id}/turns", json={
                     "message": message, "idempotency_key": "cpa-task-" + grant["phase"],
                     task_step_budget.BODY_FIELD: grant,
-                }), recovered=False)
+                }), binding)
+                return payload, receipt, False
             except (httpx.HTTPError, ValueError):
-                try:
-                    return checked(http.get(
-                        f"/v1/threads/{thread_id}/task-result", params={"phase": grant["phase"]},
-                        timeout=httpx.Timeout(5, connect=3),
-                    ), recovered=True)
-                except (httpx.HTTPError, ValueError):
-                    raise CloudTaskOutcomeUnknown("candidate_task_receipt_unknown") from None
+                payload, receipt = self._get_task_receipt(http, binding)
+                return payload, receipt, True
+
+    @staticmethod
+    def _checked_task_response(response, binding):
+        response.raise_for_status()
+        payload = response.json()
+        receipt = json.loads(response.headers.get(task_step_budget.RECEIPT_HEADER, "null"))
+        if (not isinstance(payload, dict) or payload.get("thread_id") != binding["thread_id"]
+                or not isinstance(payload.get("turn_id"), str) or not _TURN.fullmatch(payload["turn_id"])
+                or not isinstance(receipt, dict) or receipt.get("grant") != binding["grant_sha256"]):
+            raise ValueError("invalid bound task receipt")
+        return payload, receipt
+
+    def _get_task_receipt(self, http, binding):
+        import httpx
+
+        try:
+            return self._checked_task_response(http.get(
+                f"/v1/threads/{binding['thread_id']}/task-result", params={"phase": binding["phase"]},
+                timeout=httpx.Timeout(5, connect=3),
+            ), binding)
+        except (httpx.HTTPError, ValueError):
+            raise CloudTaskOutcomeUnknown("candidate_task_receipt_unknown") from None
+
+    def read_task(self, *, binding):
+        """Transport for a takeover cannot post a model request or create a thread."""
+        import httpx
+
+        with httpx.Client(base_url=self.origin, headers=self.headers, trust_env=False,
+                          follow_redirects=False, timeout=httpx.Timeout(5, connect=3)) as http:
+            return self._get_task_receipt(http, binding)

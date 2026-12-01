@@ -147,18 +147,21 @@ class AgentRunDispatchStore:
         )
 
     def _requeue_expired_claim(self, conn, run, dispatch, *, now: datetime) -> bool:
+        reason = "claim_expired_safe_boundary"
         if not self._safe_to_resume(conn, run):
-            self._needs_reconciliation(
-                conn, run, dispatch, reason="worker_claim_expired", now=now,
-            )
-            return False
+            if self.repository._bound_candidate_readback(conn, run) is None:
+                self._needs_reconciliation(
+                    conn, run, dispatch, reason="worker_claim_expired", now=now,
+                )
+                return False
+            reason = "candidate_receipt_readback"
         conn.execute(text("""
             UPDATE agent_run_dispatch SET dispatch_state='pending',
                 claim_token=NULL, lease_until=NULL, last_error_code=NULL, updated_at=:now
             WHERE run_id=:run_id
         """), {"run_id": run["run_id"], "now": now})
         self._append(conn, run, "run.dispatch_requeued", {
-            "reason": "claim_expired_safe_boundary",
+            "reason": reason,
         })
         return True
 
@@ -439,6 +442,9 @@ class AgentRunDispatchStore:
                     return None
                 if not self._requeue_expired_claim(conn, run, dispatch, now=now):
                     return None
+                # The requeue event advanced the locked row's cursor. A
+                # delivery may requeue and claim inside this one transaction.
+                run = self._locked_run(conn, run_id)
                 state = "pending"
             else:
                 state = dispatch["dispatch_state"]
