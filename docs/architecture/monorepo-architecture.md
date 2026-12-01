@@ -99,3 +99,15 @@ flowchart TB
     EVAL --> M_JUDGE["异构裁判模型 (EVAL_JUDGE != TARGET)"]
     LF -.Bad Case 回流.-> EVAL
 ```
+
+---
+
+## 5. 多语言业务域 / 新外域接入规范（零耦合扩展协议）
+
+后续无论是新增 **Go / TypeScript / Rust / Python** 业务域，还是接入新的外部数据/工具域，均遵循以下 4 条硬规范，**无需改动 `domains/agent-cloud/kernel/`**：
+
+1. **独立目录与运行时**：放在 `domains/<new-domain>/`（或外部独立服务），自带语言工具链（`go.mod` / `package.json` / `Cargo.toml` / `pyproject.toml`）与独立单测，禁止跨 `domains/*` 直接源码导入。
+2. **协议解耦接入**：对外仅通过 **MCP（`stdio` 或 `streamable-http`）** 暴露工具/资源，或提供声明式 `skills/` 目录；涉及用户私有数据必须由服务进程启动环境绑定身份（严禁信任模型入参的 `user_id`）。
+3. **契约与迁移外置**：端云共享数据结构统一沉淀到 `packages/contracts/*.schema.json`；有状态表结构按编号追加到 `deploy/migrations/`（如 `003_<domain>.sql`），基础设施编排追加到 `deploy/compose/`。
+4. **声明式装配与门禁**：在 `deploy/profiles/<product>.yaml` 中声明新域的 MCP server 与 `skill_dirs`，并在 `scripts/check_all.sh` 追加该域的测试/构建门禁即可纳入全仓回归。
+

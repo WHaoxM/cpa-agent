@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -166,6 +167,19 @@ def create_http_app(runtime: AgentCloudRuntime, *, allow_dev_default_actor: bool
             await runtime.close()
 
     app = FastAPI(title="agent-cloud", version="0.1.0", lifespan=lifespan)
+    cors_raw = os.getenv(
+        "AGENT_CLOUD_CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000",
+    )
+    cors_origins = [o.strip() for o in cors_raw.split(",") if o.strip()]
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
     def resolve_actor(
         x_actor_user_id: str | None = Header(default=None, alias="X-Actor-User-Id"),

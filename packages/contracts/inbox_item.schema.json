@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cpa-agent.local/schemas/inbox_item.schema.json",
+  "title": "AgentCloudRankedInboxItem",
+  "description": "Shared contract for Today proactive inbox items returned by GET /v1/inbox/ranked.",
+  "type": "object",
+  "required": ["item_id", "title", "body", "created_at"],
+  "properties": {
+    "item_id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "body": { "type": "string" },
+    "topic_tag": { "type": "string" },
+    "rank_score": { "type": "number" },
+    "depth_level": { "type": "integer", "minimum": 1, "maximum": 5 },
+    "is_read": { "type": "boolean" },
+    "feedback_action": {
+      "type": ["string", "null"],
+      "enum": ["useful", "too_shallow", "dismiss", "mute", null]
+    },
+    "created_at": { "type": "string" }
+  },
+  "additionalProperties": true
+}
