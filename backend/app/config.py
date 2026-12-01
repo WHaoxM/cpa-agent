@@ -62,6 +62,9 @@ if qa_env_file:
         os.environ["NEO4J_USER"] = neo4j_user
         os.environ["NEO4J_PASSWORD"] = neo4j_password
     os.environ["CPA_ENV_FILE"] = str(qa_env_path)
+    # Flask.run() otherwise searches for the nearest .env again and fills
+    # settings this isolated process deliberately left unset.
+    os.environ["FLASK_SKIP_DOTENV"] = "1"
 elif os.path.exists(project_root_env):
     load_dotenv(project_root_env, override=True)
 else:
