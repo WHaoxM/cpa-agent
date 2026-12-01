@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cpa-agent.local/schemas/campus_identity.schema.json",
+  "title": "CPACampusIdentity",
+  "description": "Canonical student identity normalized by domains/campus-hub across N universities. Strictly non-scoring.",
+  "type": "object",
+  "required": ["school_slug", "school_code", "school_name", "external_uid", "role", "scoring_effect", "verified_at"],
+  "properties": {
+    "school_slug": { "type": "string", "minLength": 1, "description": "Lowercase adapter key, e.g. suse" },
+    "school_code": { "type": "string", "minLength": 1, "description": "MOE institution code, e.g. 10622" },
+    "school_name": { "type": "string", "minLength": 1 },
+    "external_uid": { "type": "string", "minLength": 1, "description": "Campus student/staff ID" },
+    "display_name": { "type": "string" },
+    "role": { "type": "string", "enum": ["student", "faculty", "alumni", "unknown"] },
+    "college": { "type": "string" },
+    "major": { "type": "string" },
+    "grade_year": { "type": ["integer", "null"] },
+    "protocol": { "type": "string", "enum": ["cas", "oidc", "oauth2", "mock"] },
+    "scoring_effect": { "type": "string", "const": "none" },
+    "verified_at": { "type": "string" }
+  },
+  "additionalProperties": true
+}

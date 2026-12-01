@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cpa-agent.local/schemas/billing_entitlement.schema.json",
+  "title": "CPABillingEntitlement",
+  "description": "Cross-language user entitlement snapshot decoupling payment channels from business quotas.",
+  "type": "object",
+  "required": ["user_id", "plan", "status", "features"],
+  "properties": {
+    "user_id": { "type": "string", "minLength": 1 },
+    "plan": { "type": "string", "enum": ["free", "pro", "campus"] },
+    "status": { "type": "string", "enum": ["active", "expired", "revoked"] },
+    "features": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "expires_at": { "type": ["string", "null"] },
+    "updated_at": { "type": "string" }
+  },
+  "additionalProperties": true
+}

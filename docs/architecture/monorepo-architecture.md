@@ -14,14 +14,16 @@
 
 ```text
 cpa-agent/
-├── domains/                         # [1] 核心业务与内核域（彼此零源码互导，仅通过 MCP/HTTP 协作）
-│   ├── agent-cloud/                 #     通用微内核 + PA 运行时扩展（L0→L4 严格 DAG）
-│   ├── intel-pipeline/              #     公共职业情报域（Bronze→Silver→Gold + 5 工具只读 MCP）
-│   └── cpa-core/                    #     私有职业业务域（6 子域 + 6 工具私有 MCP + 6 垂直 Skills）
+├── domains/                         # [1] 核心业务与内核域（跨语言平级，彼此零源码互导，仅通过 MCP/HTTP 协作）
+│   ├── agent-cloud/                 #     [Python] 通用微内核 + PA 运行时扩展（L0→L4 严格 DAG）
+│   ├── intel-pipeline/              #     [Python] 公共职业情报域（Bronze→Silver→Gold + 5 工具只读 MCP）
+│   ├── cpa-core/                    #     [Python] 私有职业业务域（6 子域 + 6 工具私有 MCP + 6 垂直 Skills）
+│   ├── account-billing/             #     [TS] 短信验证码登录/注销 + 微信支付 V3 / 支付宝 + 权益账本
+│   └── campus-hub/                  #     [TS] 多高校统一认证与校内接口适配网关（首批内置四川轻化工大学 suse/10622）
 │
 ├── packages/                        # [2] 跨域共享纯底层包（零业务逻辑）
 │   ├── python/cpa_platform/         #     鉴权上下文、脱敏、配置加载、预算统计
-│   └── contracts/                   #     端云共享 JSON Schema（三层披露卡片 / Today 简报流）
+│   └── contracts/                   #     跨语言 JSON Schema（UI 卡片 / Today 简报 / JWT Claims / 权益 / 校园身份）
 │
 ├── clients/                         # [3] 多端前端交互层（端云共脑，形态分治）
 │   ├── web-workbench/               #     桌面工作台（原 cpa-xingtu：长报告、多岗横评、全量图谱）

@@ -9,12 +9,16 @@ Authoritative schema definitions for stateful infrastructure orchestrated by [`d
 ```bash
 mysql -h 127.0.0.1 -P 13306 -u cpa -p cpa_agent < deploy/migrations/mysql/001_intel_pipeline.sql
 mysql -h 127.0.0.1 -P 13306 -u cpa -p cpa_agent < deploy/migrations/mysql/002_cpa_mobile_mcp.sql
+mysql -h 127.0.0.1 -P 13306 -u cpa -p cpa_agent < deploy/migrations/mysql/003_account_billing.sql
+mysql -h 127.0.0.1 -P 13306 -u cpa -p cpa_agent < deploy/migrations/mysql/004_campus_hub.sql
 ```
 
 | File | Owning Domain | Scope |
 | :--- | :--- | :--- |
 | `mysql/001_intel_pipeline.sql` | `domains/intel-pipeline/` | Standard taxonomy, Bronze→Silver→Gold intelligence tables, dynamic data-gap targets |
 | `mysql/002_cpa_mobile_mcp.sql` | `domains/cpa-core/` | Owner-bound private workbench profile, personal graph projection, mock/learning logs, application funnel |
+| `mysql/003_account_billing.sql` | `domains/account-billing/` | SMS OTP auth, account deletion audit, WeChat Pay V3 / Alipay orders, webhook dedupe, entitlements |
+| `mysql/004_campus_hub.sql` | `domains/campus-hub/` | Multi-school tenants (seeded with SUSE 10622) & campus student identity bindings |
 
 ### 2. Neo4j 5.x (`bolt://localhost:17687`)
 

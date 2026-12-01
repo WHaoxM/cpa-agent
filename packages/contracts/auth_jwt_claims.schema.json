@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cpa-agent.local/schemas/auth_jwt_claims.schema.json",
+  "title": "CPAAuthJWTClaims",
+  "description": "Cross-language JWT claims issued by domains/account-billing and verified by agent-cloud / cpa-core.",
+  "type": "object",
+  "required": ["sub", "tenant_id", "plan", "iss", "iat", "exp"],
+  "properties": {
+    "sub": { "type": "string", "minLength": 1, "description": "Authoritative user_id" },
+    "tenant_id": { "type": "string", "minLength": 1, "description": "Tenant or school slug (e.g. default, suse)" },
+    "school_code": { "type": ["string", "null"], "description": "Optional MOE school code (e.g. 10622 for SUSE)" },
+    "phone_masked": { "type": ["string", "null"] },
+    "plan": { "type": "string", "enum": ["free", "pro", "campus"] },
+    "entitlements": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "iss": { "type": "string" },
+    "iat": { "type": "integer" },
+    "exp": { "type": "integer" }
+  },
+  "additionalProperties": false
+}
