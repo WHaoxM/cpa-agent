@@ -376,6 +376,7 @@ def parse_followup_classification(
 
 def classify_task_followup(
     message: str, *, contract: TaskContract, run: Mapping[str, Any],
+    model_call=None,
 ) -> TaskFollowupClassification:
     """Ask the configured lead model for one strict, non-authorizing intent packet."""
     if not isinstance(message, str) or not message.strip() or len(message) > _MAX_FOLLOWUP_CHARS:
@@ -422,6 +423,10 @@ def classify_task_followup(
         "patch 只能包含 goal、deliverables、acceptance_criteria、constraint_updates、"
         "add_constraints、remove_constraints。删除/替换约束必须精确引用当前约束；"
         "不得填写权限、读取授权、写授权、预算、确认凭证或工具调用。\n"
+        "patch 不是当前契约的完整副本。只有 revise_goal 才填写非空 goal；"
+        "supplement 即使保留同一个目标，也必须把 goal 填成空字符串。"
+        "未变更的列表填 []，不要回填已有值或把它们重复列为新增约束。"
+        "如果补充后的交付物或验收标准有变化，提交该列表的完整新值并保留原有条目。\n"
         "只有用户明确说另起一个独立任务时，explicit_independent_task 才为 true。"
         "保存请求可以回传用户明确提到的 plan version；没有指定时填 0。"
     )
@@ -431,7 +436,7 @@ def classify_task_followup(
         "user_followup_message": message,
     }
     route = route_model("lead_classify")
-    raw = get_llm_client().chat(
+    model_request = dict(
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
@@ -448,6 +453,9 @@ def classify_task_followup(
             },
         },
     )
+    raw = model_call(**model_request) if model_call is not None else None
+    if raw is None:
+        raw = get_llm_client().chat(**model_request)
     if not isinstance(raw, str) or not raw.strip():
         raise FollowupClassifierError("classifier returned no structured result")
     try:

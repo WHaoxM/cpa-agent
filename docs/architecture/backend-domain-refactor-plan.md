@@ -690,12 +690,19 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 - **真实故障和复验**：候选首次读目录、指定章节均在第 0 页后提前终止，宿主分别显示 `3/9`、`3/6` 未完成，未把初稿当全文发布。接入原生收尾检查后，目录回合 `trn_bef141f229294d96` 实际按偏移 `0 → 3 → 6` 回读全部 9 项，原生六步、4,616 token，记录两次继续读取；技能章回合 `trn_910942dd709d4f5c` 实际按 `0 → 3` 回读全部 6 项，原生四步、2,443 token，包含 Python、SQL、Git、Pandas、Docker 和普通话证书。原会话 `session_7a7953c624d4` 重新进入后显示两份完整答案；旧状态/限制问法仍用原工具返回「已生成」和原限制。报告权威内容指纹始终为 `0218da5a0d246bb096d68ca8a12a85aee9e7d52827a9e94a91b502f008a6a8f3`，没有写入新的业务成果。
 - **边界与清理**：另一学生读原报告 404、读宿主历史 403，无本章数据；257 条冻结 Flask 路由逐条一致。仅验证目录/显式单章和原同一报告的状态，不代表混合引用、跨轮翻页、其他文件或整个报告分析等效。Playwright MCP 已验；browser-use CLI 无可用 daemon。已停止本轮隔离进程、清理两账号、一会话十四条消息、三项管线任务及生成报告、合成 TXT、对应 Redis 队列和结果、专属候选 SQLite。不替换默认 Agent、不部署、不推送。
 
+**切片 M：原「自动处理」的自然语言跟进修订。**
+
+- **真实基线**：原 Vue `2212a11`、Flask `f6b1b5fa`、隔离 MySQL/Redis/Celery 和真实 Qwen。新建无资料读取、不得保存的三步自习任务，原页面发送一句自然语言跟进，请保留三步、最后加一道自测题、先看草稿。基线 `run_e6250282ca574fc9a06206f3864b620b` 调一次普通模型（994 token），原请求端等到的是澄清，契约及计划仍第 1 版。未修补的候选也复现：`trn_e31d8908c8d44e5d` 的 JSON 中意图为 `supplement`，但把同一个旧目标写入 `patch.goal`；原契约门正确阻断修改。只在分类器原 Prompt 明确「补充不填目标、未改字段留空、修改的完整列表保留原条目」，不放宽校验或给模型新增权限。
+- **边界与复用**：Flask、任务专用候选进程同启 `CPA_AGENT_CLOUD_FOLLOWUP=true`，宿主另用 `CPA_AGENT_CLOUD_TASK_STUDENT` 选择账号。仅在原 MySQL 已给同 owner/run/revision/key 的非确定性跟进预留唯一分类调用后，才发送现有 Prompt 与 JSON Schema；确定性控制仍不发模型。绑定消息与格式的摘要，使用原模型、温度、每次/整任务预算及已结算用量，Native 在供应商调用前计入 Schema 字节估算；上限 700 输出 token、一次调用、零工具、无模型重试。通用 Agent Cloud 的 OpenAI 适配新增可选结构化完整响应，接回原生模型块和真实用量，不放入任何 CPA 条件；供应商的格式支持契约另见 [Alibaba Cloud Structured output](https://www.alibabacloud.com/help/en/model-studio/qwen-structured-output)，本次以实际 `qwen-plus` 请求为准。旧解析器、账户世代发布围栏、CAS 修订、Celery 重执行和显式保存审批仍由宿主负责；不改 CPA 业务域。
+- **实际修订和重放**：在同一候选任务 `run_84c6f2695be54b57a12788111fcb29fe` 用同一句跟进再提交一次新操作，`trn_73c00650c4d746d0` 只调用一次真实模型（966 token；原估算 5,041，包含 Schema），返回 `supplement` 且 `patch.goal` 为空。MySQL 只新增一版契约和一版计划，原目标、约束、授权及预算未变，原 worker 执行第 2 版完成；原页面刷新可见「青竹验收」自测题。重放成功操作的同一键返回原结果，不新增分类、版本或原生回合。两次候选分类共 `1,046 + 966` token，和 MySQL 跟进账目一一对齐；仅有两次各一步的原生回合，没有工具、写确认或成果。另一学生读 run 与跟进均 404；257 条 Flask 路由不变。
+- **界限与清理**：Playwright MCP 真页面已通过，独立 browser-use CLI 仍无 daemon。未覆盖所有跟进意图、带资料任务、分类进程崩溃后的处置及账号撤权并发；以往验证的 worker 回执接管不能外推到这条 Flask 跟进。已停止隔离进程，回收两账号、两会话/任务、三条跟进及对应检查点、Redis 状态和专属候选 SQLite。默认运行时不替换，不部署、不推送。
+
 **退役前未覆盖的实际消费者**：
 
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
 | 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；试点已接通短会话无工具最终调用及其同键重放，并验证限定长度的长会话原生检索和原文回读。超界历史、长上下文压力、其他证据/工具组合及回退仍依赖旧运行时。 |
-| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证启动前/运行中暂停与恢复、显式保存、单个无资料步骤及回执丢失/认领过期后的只读接管、单份短 TXT 的带预算答复；其他带资料任务、工具多步骤、带资料 worker 接管及完整 followup 仍未等效。不换队列、不导入 SQLite。 |
+| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证暂停/恢复、显式保存、单个无资料步骤的只读接管、单份短 TXT 答复，以及自然语言补充的分类、同 run 修订重执行与幂等。其他带资料任务、工具多步骤、带资料接管与其他跟进意图和故障仍未等效。不换队列、不导入 SQLite。 |
 | 媒体、语音、报告/规划/职业探索 | 原媒体仍负责上传、解析、挂载和回访；隔离候选可消费单份有界 TXT，并回读单份明确引用报告的状态/限制、目录及短章节。超预算文本连续读取、语音、OCR、完整报告分析、规划及职业探索仍依赖原服务；没有逐项同等替换，不能删除原模块。 |
 
 **收尾和限度**：文中的页面及接口观察来自独立 Playwright MCP；独立 browser-use CLI 诊断仍无 daemon 和浏览器连接，不视作双工具验收通过。隔离进程、合成账号、MySQL 会话/任务/事件/检查点及 Redis 会话/任务结果已回收；最后一轮复用的 SQLite 已清掉该轮确切 thread、turn、事件、审计和全文索引。受文件清理限制，M8 专属 SQLite 子目录 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍在 `output/agent-cloud-m0-qa/m8-runtime`，Python 3.11 环境暂用于后续阶段。默认旧运行时未切换，不部署、不推送。

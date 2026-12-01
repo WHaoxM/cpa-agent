@@ -168,42 +168,46 @@ class OpenAICompatibleProvider:
         tools: Sequence[ToolSpec],
         model: str | None = None,
         max_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
+        temperature: float | None = None,
     ) -> AsyncIterator[ModelChunk]:
         kwargs: dict[str, Any] = {
             "model": model or self._config.model,
             "messages": messages,
             "stream": True,
             "stream_options": {"include_usage": True},
-            "temperature": self._config.temperature,
+            "temperature": temperature if temperature is not None else self._config.temperature,
             "max_tokens": max_tokens or self._config.max_tokens,
         }
         if tools:
             kwargs["tools"] = [t.to_openai_tool() for t in tools]
             kwargs["tool_choice"] = "auto"
 
+        if response_format is not None:
+            if tools:
+                raise ValueError("structured response format does not invoke tools")
+            # Some compatible providers only support JSON Schema with a full response.
+            kwargs.update(stream=False, response_format=response_format)
+            kwargs.pop("stream_options")
+            completion = await self._client.chat.completions.create(**kwargs)
+            usage = _provider_usage(getattr(completion, "usage", None))
+            if usage is not None:
+                yield ModelChunk(kind="usage", usage=usage)
+            if completion.choices:
+                choice = completion.choices[0]
+                if choice.message.content:
+                    yield ModelChunk(kind="text_delta", text=choice.message.content)
+                yield ModelChunk(kind="done", finish_reason=choice.finish_reason)
+            return
+
         pending_tool_calls: dict[int, dict[str, str]] = {}
         finish_reason: str | None = None
 
         stream = await self._client.chat.completions.create(**kwargs)
         async for chunk in stream:
-            usage_obj = getattr(chunk, "usage", None)
-            if usage_obj is not None:
-                cached = 0
-                details = getattr(usage_obj, "prompt_tokens_details", None)
-                if details is not None:
-                    cached = int(getattr(details, "cached_tokens", 0) or 0)
-                else:
-                    cached = int(getattr(usage_obj, "prompt_cache_hit_tokens", 0) or 0)
-                yield ModelChunk(
-                    kind="usage",
-                    usage=TokenUsage(
-                        prompt_tokens=int(getattr(usage_obj, "prompt_tokens", 0) or 0),
-                        completion_tokens=int(getattr(usage_obj, "completion_tokens", 0) or 0),
-                        total_tokens=int(getattr(usage_obj, "total_tokens", 0) or 0),
-                        cached_prompt_tokens=cached,
-                        authoritative=True,
-                    ),
-                )
+            usage = _provider_usage(getattr(chunk, "usage", None))
+            if usage is not None:
+                yield ModelChunk(kind="usage", usage=usage)
 
             if not chunk.choices:
                 continue
@@ -251,6 +255,20 @@ class OpenAICompatibleProvider:
             )
 
         yield ModelChunk(kind="done", finish_reason=finish_reason or "stop")
+
+
+def _provider_usage(usage_obj):
+    if usage_obj is None:
+        return None
+    details = getattr(usage_obj, "prompt_tokens_details", None)
+    cached = (getattr(details, "cached_tokens", 0) if details is not None
+              else getattr(usage_obj, "prompt_cache_hit_tokens", 0))
+    return TokenUsage(
+        prompt_tokens=int(getattr(usage_obj, "prompt_tokens", 0) or 0),
+        completion_tokens=int(getattr(usage_obj, "completion_tokens", 0) or 0),
+        total_tokens=int(getattr(usage_obj, "total_tokens", 0) or 0),
+        cached_prompt_tokens=int(cached or 0), authoritative=True,
+    )
 
 
 @dataclass(slots=True)

@@ -7,7 +7,10 @@ worker run contains a user-visible final result.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from flask import jsonify, request
+from agent_cloud_integration.transport import CloudPilotAuthorizationChanged
 
 from . import agent_bp
 from ._helpers import (
@@ -768,6 +771,7 @@ def followup_agent_run(run_id: str):
                     capture_usage_ledger,
                 )
                 ledger = None
+                candidate = None
                 try:
                     with capture_usage_ledger(
                         "agent_task_followup", turn_token_cap=turn_token_cap,
@@ -780,8 +784,14 @@ def followup_agent_run(run_id: str):
                     ) as active_ledger:
                         ledger = active_ledger
                         try:
+                            from agent_cloud_integration.task_followup import candidate_for_followup
+
+                            candidate = candidate_for_followup(
+                                scope, contract=contract, operation=operation, usage=usage,
+                            )
                             classification = classify_task_followup(
                                 message, contract=contract, run=run,
+                                **({"model_call": candidate} if candidate is not None else {}),
                             )
                         except FollowupClassifierError:
                             classification = TaskFollowupClassification(
@@ -830,11 +840,20 @@ def followup_agent_run(run_id: str):
                     )["operation"]
                     return _followup_response(repository, run_id, scope.student_id,
                                               current, status=503)
-                stored = repository.store_task_followup_classification(
-                    run_id, student_id=scope.student_id,
-                    idempotency_key=idempotency_key,
-                    classification=classification.to_record(), model_usage=model_usage,
-                )
+                publication = candidate.publication() if candidate is not None else nullcontext()
+                try:
+                    with publication:
+                        stored = repository.store_task_followup_classification(
+                            run_id, student_id=scope.student_id,
+                            idempotency_key=idempotency_key,
+                            classification=classification.to_record(), model_usage=model_usage,
+                        )
+                except CloudPilotAuthorizationChanged:
+                    repository.mark_task_followup_uncertain(
+                        run_id, student_id=scope.student_id,
+                        idempotency_key=idempotency_key, model_usage=model_usage,
+                    )
+                    return _error("AGENT_CLOUD_AUTHORIZATION_CHANGED", "账号授权已变化，请重新登录。", 401)
                 operation = stored["operation"]
         if operation["status"] == "classifying":
             return _followup_response(

@@ -11,6 +11,7 @@ APP_ID = "cpa_bounded_task_step"
 BODY_FIELD = "cpa_task_step_budget"
 MESSAGES_FIELD = "cpa_task_document_messages"
 HISTORY_FIELD = "cpa_ask_history_messages"
+FORMAT_FIELD = "cpa_structured_response_format"
 RECEIPT_HEADER = "x-cpa-task-step-receipt"
 RECEIPT_KIND = "cpa_task_step_budget_receipt"
 ACTIVE = ContextVar("cpa_task_step_budget", default=None)
@@ -40,18 +41,23 @@ def validate_grant(value):
     keys = {*caps, "phase", "model", "tokenizer"}
     digests = ("document_sha256", "history_sha256")
     lookup_keys = keys | {"history_sha256", "lookup_sha256", "model_calls"}
-    if (not isinstance(value, dict) or set(value) not in (keys, *(keys | {d} for d in digests), lookup_keys)
+    structured_keys = keys | {"history_sha256", "format_sha256", "temperature"}
+    if (not isinstance(value, dict)
+            or set(value) not in (keys, *(keys | {d} for d in digests), lookup_keys, structured_keys)
             or any(type(value[k]) is not int or not 1 <= value[k] <= cap for k, cap in caps.items())
             or not isinstance(value["phase"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["phase"])
             or not isinstance(value["model"], str) or not re.fullmatch(r"[\w./:-]{1,128}", value["model"], re.ASCII)
             or value["tokenizer"] not in ("utf8_bytes_conservative", "tiktoken")):
         raise ValueError("invalid task model grant")
-    for field in (*digests, "lookup_sha256"):
+    for field in (*digests, "lookup_sha256", "format_sha256"):
         if field in value and (not isinstance(value[field], str)
                                or not re.fullmatch(r"[0-9a-f]{64}", value[field])):
             raise ValueError("invalid host message digest")
     if "lookup_sha256" in value and (type(value["model_calls"]) is not int or not 2 <= value["model_calls"] <= 4):
         raise ValueError("invalid history model-call grant")
+    if "format_sha256" in value and (type(value["temperature"]) not in (int, float)
+                                      or not 0 <= value["temperature"] <= 1):
+        raise ValueError("invalid structured model temperature")
     return value
 
 
@@ -77,6 +83,23 @@ def history_digest(messages):
     return _message_digest(messages, min_count=2, max_count=18, roles=("user", "assistant"))
 
 
+def format_payload(response_format):
+    """Canonicalize a host-provided strict schema, never a client format."""
+    if (not isinstance(response_format, dict) or set(response_format) != {"type", "json_schema"}
+            or response_format["type"] != "json_schema"):
+        raise ValueError("expected a strict structured format")
+    spec = response_format["json_schema"]
+    if (not isinstance(spec, dict) or set(spec) != {"name", "strict", "schema"}
+            or spec["strict"] is not True or not isinstance(spec["name"], str)
+            or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", spec["name"])
+            or not isinstance(spec["schema"], dict) or spec["schema"].get("type") != "object"):
+        raise ValueError("invalid structured schema")
+    packed = json.dumps(response_format, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    if len(packed.encode("utf-8")) > 8192:
+        raise ValueError("structured schema exceeds bound")
+    return packed
+
+
 class ModelCall:
     def __init__(self, grant):
         self.grant = validate_grant(grant)
@@ -88,6 +111,7 @@ class ModelCall:
         self.messages = None
         self.lookup_snapshot = None
         self.lookup_calls = []
+        self.response_format = None
 
     def bind_messages(self, document, history):
         if document is None and history is None and not ({"document_sha256", "history_sha256"} & self.grant.keys()):
@@ -116,6 +140,14 @@ class ModelCall:
         if not digest or snapshot_digest(snapshot) != digest:
             raise ValueError("history lookup snapshot does not match grant")
         self.lookup_snapshot = snapshot
+
+    def bind_format(self, response_format):
+        expected = self.grant.get("format_sha256")
+        if expected is None and response_format is None:
+            return
+        if expected is None or sha256(format_payload(response_format).encode()).hexdigest() != expected:
+            raise ValueError("structured response schema does not match grant")
+        self.response_format = response_format
 
     def refuse(self, code):
         self.stop = code
@@ -195,7 +227,15 @@ class BudgetedTaskModelProvider:
             return
         if call.attempts or call.stop or tools or (model or self.default_model) != grant["model"]:
             call.refuse("task_model_grant_mismatch")
-        estimate, _ = estimate_chat_tokens(messages, model=grant["model"], tokenizer=grant["tokenizer"])
+        options = {}
+        if call.response_format is not None:
+            messages_with_format = [
+                *messages, {"role": "system", "content": format_payload(call.response_format)},
+            ]
+            options = {"response_format": call.response_format, "temperature": grant["temperature"]}
+        else:
+            messages_with_format = messages
+        estimate, _ = estimate_chat_tokens(messages_with_format, model=grant["model"], tokenizer=grant["tokenizer"])
         call.estimate = estimate
         if estimate is None:
             call.refuse("task_model_estimate_unavailable")
@@ -205,7 +245,7 @@ class BudgetedTaskModelProvider:
         call.attempts += 1
         try:
             async with aclosing(self._inner.stream_chat(
-                messages=messages, tools=[], model=grant["model"], max_tokens=grant["output"],
+                messages=messages, tools=[], model=grant["model"], max_tokens=grant["output"], **options,
             )) as stream:
                 async for chunk in stream:
                     if chunk.kind == "usage" and chunk.usage and chunk.usage.authoritative:
