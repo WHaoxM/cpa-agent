@@ -22,9 +22,10 @@ cpa-agent/
 │   ├── account-billing/             #     [TS] 短信验证码登录/注销 + 微信支付 V3 / 支付宝 + 权益账本
 │   └── campus-hub/                  #     [TS] 多高校统一认证与校内接口适配网关（首批内置四川轻化工大学 suse/10622）
 │
-├── packages/                        # [2] 跨域共享纯底层包（零业务逻辑）
+├── packages/                        # [2] 跨域共享纯底层包（零业务逻辑，各域可单向引用以消除跨域依赖）
 │   ├── python/cpa_platform/         #     鉴权上下文、脱敏、配置加载、预算统计
-│   └── contracts/                   #     跨语言 JSON Schema（UI 卡片 / Today 简报 / JWT Claims / 权益 / 校园身份）
+│   ├── python/cpa_orchestration/    #     [预留] 跨 Python 域共享的无业务编排原语（TaskDAG / StructuredLLM 接口）
+│   └── contracts/                   #     跨语言 JSON Schema（UI 卡片 / Today 简报 / JWT / 权益 / 校园身份 / 实证校准 / 新颖性事件）
 │
 ├── clients/                         # [3] 多端前端交互层（端云共脑，形态分治）
 │   ├── web-workbench/               #     桌面工作台（原 cpa-xingtu：长报告、多岗横评、全量图谱）
@@ -35,7 +36,7 @@ cpa-agent/
 │   ├── compose/                     #     基础库 / Sidecar / Langfuse / 生产编排（逐步收口根目录 compose）
 │   └── migrations/                  #     权威 MySQL 迁移与 Neo4j 索引初始化
 │
-├── evals/                           # [5] 独立顶层评测域（Inspect AI + Suite A/B + 冻结快照）
+├── evals/                           # [5] 独立顶层评测域（Inspect AI + Suite A/B/C + 冻结快照）
 │
 ├── workspace/                       # [6] 运行时租户/工作区配置覆写（rules.yaml / prompt tone.md）
 │
@@ -57,9 +58,12 @@ cpa-agent/
 | **主对话模型** `AGENT_MODEL` | [`domains/agent-cloud/`](../../domains/agent-cloud/) | 远端 OpenAI-compatible API | 仅在 L1 `services/model/` 接入；L2 `kernel/` 零厂商依赖 |
 | **辅助视觉模型** `AGENT_VISION_MODEL` | `domains/agent-cloud/` | 远端多模态 API（可选） | 仅主模型不支持看图时由 `ContextBuilder` 路由调用 |
 | **后台反思模型** `AGENT_REFLECT_MODEL` | `domains/agent-cloud/` | 远端低价小模型 API（可选） | 仅后台异步编译 `USER.md` / `wiki/`，不阻塞前台 |
-| **情报抽取小模型** `INTEL_EXTRACT_MODEL` | [`domains/intel-pipeline/`](../../domains/intel-pipeline/) | 远端小模型 API（可选） | 无 Key 自动走确定性规则抽取；**严禁用于算薪资/趋势统计数字** |
+| **情报分类/摘要小模型** `INTEL_EXTRACT_MODEL` | [`domains/intel-pipeline/`](../../domains/intel-pipeline/)（及受限语义解析） | 远端小模型 API（可选） | 负责体裁分类、摘要、观点/耗时线索提取；无 Key 诚实标 `not_configured`；**严禁用于算薪资/趋势统计数字** |
+| **媒体/创意微 AI 模型** `MEDIA_IMAGE_MODEL` / `MEDIA_AUDIO_MODEL` | 创意微 AI 扩展 / `creative-studio`（预留） | 远端生图/语音 API（异步 + OSS） | 小精灵头像/海报/语音交互专用；必须走权益配额限次与内容安全审核，**严禁在线进程加载本地权重** |
 | **本地解析/OCR 权重**（YOLO / MinerU） | `parse-sidecar`（被 `cpa-core/document_intelligence` 异步调用） | **独立容器进程**挂载 `models/` | **严禁在线 Web/Agent 进程直接加载本地模型权重进内存** |
 | **异构评测裁判模型** `EVAL_JUDGE_MODEL` | [`evals/`](../../evals/) 独占 | 远端强模型 API | 代码层硬拦截 **`EVAL_JUDGE_MODEL != EVAL_TARGET_MODEL`** |
+
+> **Bounded Semantic LLM 原则**：`campus-hub`（校招通知语义提取）与 `account-billing`（注销/客服工单意图归类）允许在只读/旁路围栏内调用受限轻量 LLM，但资金金额、支付验签、学籍真伪、JWT 签发永远保持 100% 确定性代码。
 
 ---
 

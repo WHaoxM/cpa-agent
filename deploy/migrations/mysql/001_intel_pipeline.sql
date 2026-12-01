@@ -154,3 +154,18 @@ CREATE TABLE IF NOT EXISTS intel_collection_targets (
     updated_at VARCHAR(64) NOT NULL,
     INDEX idx_targets_type_status (target_type, status, priority DESC)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS intel_platform_documents (
+    native_doc_id VARCHAR(64) PRIMARY KEY,
+    doc_id VARCHAR(64) NOT NULL,
+    platform VARCHAR(64) NOT NULL,
+    schema_version VARCHAR(32) NOT NULL,
+    url TEXT NOT NULL,
+    title VARCHAR(512) NOT NULL DEFAULT '',
+    clean_markdown MEDIUMTEXT NOT NULL,
+    native_structured_json JSON NOT NULL,
+    extracted_by VARCHAR(32) NOT NULL DEFAULT 'deterministic_schema',
+    projected_target VARCHAR(64) NULL,
+    created_at VARCHAR(64) NOT NULL,
+    INDEX idx_native_platform_proj (platform, projected_target)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

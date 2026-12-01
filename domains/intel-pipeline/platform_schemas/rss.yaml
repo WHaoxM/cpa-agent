@@ -1,0 +1,30 @@
+platform: rss
+schema_version: "v1"
+description: "社区与技术博客 RSS 原生结构化（保留来源 Feed、作者、干净正文、讨论视角与发布时间）"
+canonical_target: market_signal
+native_fields:
+  - name: headline
+    source_path: "$title"
+    field_type: string
+    description: "文章或讨论原标题"
+  - name: feed_source
+    source_path: "feed_name"
+    field_type: string
+    description: "具体社区或博客源（如 V2EX / HackerNews / RuanYifeng）"
+  - name: author
+    source_path: "author"
+    field_type: string
+    description: "原作者"
+  - name: clean_excerpt
+    source_path: "$clean_markdown"
+    field_type: string
+    description: "去 HTML 噪声后的干净原文"
+  - name: published
+    source_path: "published"
+    field_type: string
+    description: "发布时间"
+canonical_mappings:
+  topic: headline
+  summary: clean_excerpt
+  source_name: feed_source
+  published_at: published

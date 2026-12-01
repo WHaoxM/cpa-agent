@@ -1,0 +1,40 @@
+platform: github
+schema_version: "v1"
+description: "GitHub 开源项目平台原生结构化（保留星标、Fork、主语言、Topics、许可证与简介原文）"
+canonical_target: learning_project
+native_fields:
+  - name: full_name
+    source_path: "full_name"
+    field_type: string
+    description: "仓库全名 owner/repo"
+  - name: stars
+    source_path: "stargazers_count"
+    field_type: integer
+    description: "GitHub Stars 数"
+  - name: forks
+    source_path: "forks_count"
+    field_type: integer
+    description: "Fork 数"
+  - name: language
+    source_path: "language"
+    field_type: string
+    description: "主编程语言"
+  - name: topics
+    source_path: "topics"
+    field_type: list
+    description: "GitHub Topic 标签列表"
+  - name: description
+    source_path: "description"
+    field_type: string
+    description: "项目简介原文"
+  - name: updated_at
+    source_path: "updated_at"
+    field_type: string
+    description: "最近活跃时间"
+canonical_mappings:
+  name: full_name
+  repo_url: "$url"
+  stars: stars
+  language: language
+  topics: topics
+  description: "$clean_markdown"

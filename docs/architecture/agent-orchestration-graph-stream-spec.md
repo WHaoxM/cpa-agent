@@ -152,6 +152,72 @@ $$\hat{T}_{\text{日历天}}(u, s) = \frac{T_{\text{AI时代基准}}(s) \cdot \g
 
 ## 4. 分阶段实施与 `evals/` 消融验收计划
 
-1. **Phase A（实证与双图内核）**：落地 `packages/contracts/{effort_calibration,novelty_signal,dag_stream_event}.schema.json` + `intel-pipeline/processors/{graph_algorithms,empirical_calibrator,novelty_detector}.py` + `cpa-core/.../personal_calibrator.py`。
-2. **Phase B（编排与舒适流）**：落地 `agent-cloud/runtime/orchestrator/{task_dag,dag_executor,tool_router,context_knapsack}.py` + `comfort_gate.py` + `inbox_ranker.py`（Bandit + MMR + 焦虑熔断）。
-3. **Phase C（消融评测闭环）**：新增 `evals/datasets/suite_c_algorithm_ablation.yaml`，对比“硬兜底基线” vs “算法升级版”在**时间预算现实度、多工具并行延迟、新信息防焦虑体感**三项指标上的量化提升。
+1. **Phase A（实证与双图内核 — 已落地）**：`packages/contracts/{effort_calibration,novelty_signal,dag_stream_event}.schema.json` + `intel-pipeline/processors/{graph_algorithms,empirical_calibrator,novelty_detector}.py` + `cpa-core/.../personal_calibrator.py`。
+2. **Phase B（编排与舒适流 — 已落地）**：`agent-cloud/runtime/orchestrator/{task_dag,dag_executor,tool_router,context_knapsack}.py` + `comfort_gate.py` + `inbox_ranker.py`（Bandit + MMR + 焦虑熔断）。
+3. **Phase C（消融评测闭环 — 已落地）**：`evals/datasets/suite_c_algorithm_ablation.yaml` + `evals/tests/test_suite_c_ablation.py`。
+4. **Phase D（各域自治编排深化 — 规划中）**：按第 5 节落地 `intel-pipeline` 自治采集分析 Agent 环（Silver-Native + 轻量 LLM 分类摘要 + 观点聚类 + Critic Push）与 `cpa-core` 事实锁定简历环 / 自适应模拟面试 FSM。
+
+---
+
+## 5. 五大域 + 创意微 AI 各自专属编排算法与内部目录模型
+
+每个域的问题性质不同，采用各自最匹配的编排算法，**严禁跨 `domains/*` 直接源码互导**：
+
+### 5.1 `domains/intel-pipeline/`（公共职业情报域：4 闭环自治采集分析 Agent）
+
+- **内部目录演进**：
+  ```text
+  domains/intel-pipeline/
+  ├── contracts/platform_native.py          # Silver-Native 平台专属文档 & Schema 契约
+  ├── platform_schemas/{tencent,github,rss}.yaml  # 版本化一平台一 Schema + Late-Binding 映射
+  ├── storage/native_store.py               # intel_platform_documents (干净原文 + 平台原生 JSON)
+  ├── processors/
+  │   ├── platform_cleaner.py               # 确定性去脏留 Markdown + SchemaCompiler 漂移自愈
+  │   ├── llm_classifier.py                 # [规划] 轻量 LLM 1-Pass 分类/摘要/观点/耗时线索
+  │   └── viewpoint_clusterer.py            # [规划] 多篇同话题观点聚类 + 反方观点提取 + Critic 门控
+  └── pipelines/native_ingest_pipeline.py   # Bronze → Silver-Native → 按需 Late-Binding → Push
+  ```
+- **核心 4 闭环编排算法**：
+  1. **VOI 动态采集规划（Planner）**：$\text{VOI}(s, q) = w_1 \text{GapUrgency}(q) + w_2 \text{Staleness}(s, q) + w_3 \text{EffectiveYield}(s, q) - w_4 \text{Cost}(s)$；高缺口高产出源优先，429/超时自动熔断退避。
+  2. **Schema 漂移守卫 + 影子验证自愈环**：监控每批 `fill_rate`；跌破 `0.70` 或新平台时由 `SchemaCompiler` 看 10~15 样本生成 `v(N+1)`，影子试跑通过才热切换。
+  3. **置信度门控的轻量 LLM 分流（Confidence-Gated Triage）**：确定性去脏后经 `INTEL_EXTRACT_MODEL` 单次输出 `genre` / `clean_summary` / `key_viewpoints` / `effort_hours_hint` / `sentiment` / `confidence` / `info_density`：`noise` 早停丢弃、高置信度直接入 L1、低置信度高信息密度长文走升级精抽边；无 Key 诚实标 `llm_not_configured`。
+  4. **Synthesis → Critic 反思推送门控**：推送 `NoveltySignal` 前硬校验 `sample_count >= 5`、`独立源 >= 2`、全量 `doc_id` 溯源、7 天语义去重（相似度 `< 0.85`）。
+
+### 5.2 `domains/cpa-core/`（私有职业业务域：事实锁定 FSM + 双图融合）
+
+- **核心 3 套编排算法**（所有入口强绑定服务端 `owner_key`）：
+  1. **事实锁定简历精修环**：JD 拆解 → 个人证据召回 → 三路分流（`reframe_only` / `quick_bridge` / `do_not_fabricate`）→ 改写生成 → **Anti-Fabrication Critic**（禁止新增档案外技术栈/指标/头衔，越界打回重写）。
+  2. **自适应模拟面试追问树（Adaptive Interview FSM）**：`定级出题 → 回答深度诊断（真做过/背概念/漏洞/不会）→ 最多 2 轮压力追问 / 连续卡壳触发止损引导 → 结算薄弱点写回私有图谱 ④ 并更新个人速率 α_u`。
+  3. **漏斗归因与策略路由**：样本 `<5` 诚实拒判；`hard_gate_adverse` 路由帕累托转岗（遵循 `school_context` 4 层客观解释），`resume_recoverable` 路由简历精修环，`interview_gap` 路由定向模拟面；所有排期过 `personal_calibrator` 校准。
+
+### 5.3 `domains/agent-cloud/`（前台 PA：Task-DAG 流式编排 + 舒适推送）
+
+- **算法**：JWT 鉴权与套餐 `TurnBudget` 限流 → L3 内容安全守卫 → `ToolSubgraphRouter` 工具裁剪 → `TaskDAGExecutor` 并行扇出与渐进式 SSE 出卡 → `ContextKnapsack` 动态装包（显式 `truncated_refs`）→ `ComfortGate`（`action_now` / 反焦虑豁免 `reassure_and_watch` / 焦虑熔断）+ `Beta-Bandit + MMR` Today Top-3。
+
+### 5.4 `domains/campus-hub/`（多高校网关：双轨编排）
+
+- **认证轨（100% 确定性 FSM）**：`SchoolRegistry` 按 `school_slug`（首批四川轻化工大学 `suse/10622`）路由 CAS / OIDC 协议 → 归一化 `campus_identity.schema.json`（`scoring_effect="none"`）→ 持久化绑定。
+- **校园就业内容轨（Bounded Semantic LLM）**：校内授权拉取 → 去脏留原文 → 轻量 LLM 只读提取校区（自贡汇东/李白河/宜宾）、时间、宣讲教室、面向对象专业 → 匹配本校学生并 Push 校园事件；未授权严禁爬虫。
+
+### 5.5 `domains/account-billing/`（账号支付）& 创意微 AI（小精灵头像等）
+
+- **`account-billing`（Transactional Outbox / Saga + 旁路受限语义）**：微信支付 V3 / 支付宝幂等下单与回调去重验签；注销通过 Outbox 保证至少一次通知 `cpa-core` & `agent-cloud` 清理并留审计；受限轻量 LLM 仅做注销原因归类与客服工单分流，绝不改金额或自动打款。
+- **创意微 AI（配额门控异步任务流）**：`校验权益配额 → 装配风格一致 Prompt → 异步调远端 MEDIA_IMAGE_MODEL / MEDIA_AUDIO_MODEL → 内容安全审核 → 存 OSS 返回 URL`（失败退回配额）。
+
+---
+
+## 6. 零跨域依赖治理与两段式推送边界
+
+1. **通用编排原语下沉 `packages/`**：
+   - 当 `TaskDAGExecutor`、`StructuredLLMClient` 等纯底层无业务原语被多个 Python 域复用时，统一下沉至 `packages/python/cpa_orchestration/`（与既有 `packages/python/cpa_platform/` 同级）；各 Python 域只允许**单向依赖 `packages/`**，**严禁 `domains/A` 导入 `domains/B`**。
+2. **跨语言与跨域通信唯一通道**：
+   - 同步查询/动作走 **MCP（`stdio` / `streamable-http`）** 或 **HTTP + Bearer JWT**；
+   - 异步通知走 **Redis Streams / Webhook**；
+   - 所有数据结构真相源统一沉淀在 **`packages/contracts/*.schema.json`**。
+3. **两段式信息推送解耦（Push Decoupling）**：
+   - **第一段（域间客观事件推）**：`intel-pipeline` / `campus-hub` 只负责发现高增益变化并 Push 标准化事件（`novelty_signal.schema.json`），不关心具体用户的心理状态或推送配额；
+   - **第二段（面向用户的舒适触达推）**：`agent-cloud` 订阅事件后，结合个人画像、漏斗状态与 Bandit/MMR/焦虑熔断门控，决定生成 `action_now`、反焦虑豁免卡 `reassure_and_watch` 还是静默过滤，再推入 Today Top-3 或外部触达通道。
+4. **Bounded Semantic LLM 原则**：
+   - 资金金额、支付验签、身份认证、样本量门控、薪资/趋势统计数字、事实不可编造校验永远保持**100% 确定性代码**；
+   - 自由文本的体裁分类、摘要、观点提取、校招通知解析、客服意图归类、创意头像生成允许在**明确 Schema 与权限围栏内**调用受限轻量 LLM / 远端媒体模型。
+

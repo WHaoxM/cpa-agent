@@ -1,0 +1,39 @@
+platform: tencent
+schema_version: "v1"
+description: "腾讯招聘平台原生结构化（保留事业群 BG、岗位类别、职责与要求原文）"
+canonical_target: job_posting
+native_fields:
+  - name: post_name
+    source_path: "RecruitPostName"
+    field_type: string
+    description: "腾讯原始岗位名称"
+  - name: bg_name
+    source_path: "BGName"
+    field_type: string
+    description: "所属事业群（如 WXG / TEG / CSIG / IEG）"
+  - name: category_name
+    source_path: "CategoryName"
+    field_type: string
+    description: "职能类别"
+  - name: location_name
+    source_path: "LocationName"
+    field_type: string
+    description: "工作城市"
+  - name: responsibility
+    source_path: "Responsibility"
+    field_type: string
+    description: "岗位职责干净原文"
+  - name: requirement
+    source_path: "Requirement"
+    field_type: string
+    description: "岗位要求干净原文"
+  - name: last_update_time
+    source_path: "LastUpdateTime"
+    field_type: string
+    description: "最后更新时间"
+canonical_mappings:
+  title: post_name
+  company: "$const:Tencent"
+  region_raw: location_name
+  summary: "$clean_markdown"
+  published_at: last_update_time
