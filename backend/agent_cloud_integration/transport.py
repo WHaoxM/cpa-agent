@@ -54,7 +54,7 @@ def loopback_port(origin: str) -> int:
 
 
 def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=False,
-                              enable_resume_reports=False, enable_task_steps=False):
+                              enable_resume_reports=False, enable_task_steps=False, enable_history_lookup=False):
     """Expose only the native pilot paths to the trusted Flask process."""
     from edge.http_api import create_http_app
     from contracts import ActorScope, ExplicitContext, PermissionMode, TurnBudget, TurnRequest
@@ -144,20 +144,26 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                         raise ValueError("multiple bound contexts")
                     is_task = isinstance(source, task_step_budget.ModelCall)
                     if is_task:
+                        from .ask_history import BODY_FIELD as LOOKUP_FIELD
+
                         source.bind_messages(
                             payload.pop(task_step_budget.MESSAGES_FIELD, None),
                             payload.pop(task_step_budget.HISTORY_FIELD, None),
                         )
+                        if not enable_history_lookup and ("lookup_sha256" in source.grant or LOOKUP_FIELD in payload):
+                            raise ValueError("history lookup profile disabled")
+                        source.bind_lookup(payload.pop(LOOKUP_FIELD, None))
                         if (path.endswith("/stream") or set(payload) - {"message", "idempotency_key"}
                                 or payload.get("idempotency_key") != "cpa-task-" + source.grant["phase"]
                                 or runtime.store.list_turns(actor, turn_thread)):
                             raise ValueError("invalid bounded task request")
+                        steps = source.grant.get("model_calls", 1)
                         task_request = TurnRequest(
                             actor=actor, thread_id=turn_thread, app_id=task_step_budget.APP_ID,
                             explicit_context=ExplicitContext(message=payload.get("message")),
                             permission_mode=PermissionMode.READONLY, idempotency_key=payload["idempotency_key"],
                             budget=TurnBudget.model_validate({
-                                "max_steps": 1, "max_tool_calls": 1, "max_subagent_depth": 0,
+                                "max_steps": steps, "max_tool_calls": max(1, steps - 1), "max_subagent_depth": 0,
                                 "context": {"reserve_output_tokens": max(256, source.grant["output"])},
                             }),
                         )
@@ -271,9 +277,11 @@ class LearningCloudClient:
             raise CloudPilotUnavailable("候选会话归属未通过核验")
         return thread_id
 
-    def execute_task(self, *, message, grant, bind_dispatch, document_messages=None, history_messages=None):
+    def execute_task(self, *, message, grant, bind_dispatch, document_messages=None, history_messages=None,
+                     lookup_snapshot=None):
         """Bind once before POST; if the response is lost, GET only that result."""
         import httpx
+        from .ask_history import BODY_FIELD as LOOKUP_FIELD
 
         grant = task_step_budget.validate_grant(grant)
         digest = task_step_budget.grant_digest(grant)
@@ -293,6 +301,7 @@ class LearningCloudClient:
                     task_step_budget.BODY_FIELD: grant,
                     **({task_step_budget.MESSAGES_FIELD: document_messages} if document_messages is not None else {}),
                     **({task_step_budget.HISTORY_FIELD: history_messages} if history_messages is not None else {}),
+                    **({LOOKUP_FIELD: lookup_snapshot} if lookup_snapshot is not None else {}),
                 }), binding)
                 return payload, receipt, False
             except (httpx.HTTPError, ValueError):

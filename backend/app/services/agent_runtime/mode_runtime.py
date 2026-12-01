@@ -1993,7 +1993,20 @@ class ModeRuntime:
             llm_messages.extend(assembled_context.messages)
         else:
             llm_messages.append({"role": "user", "content": message})
-        if (supplemental_read or ask_skill_ids or component_lookup or history_lookup
+        may_delegate = (
+            model_call is not None and assembled_context is not None and not assembled_context.truncated_slots
+            and not (turn_file_ids or mount_errors or memory_mount or assembled_context.attachment_context
+                     or assembled_context.evidence_context or (evidence_pack or {}).get("items"))
+        )
+        delegated_history = None
+        if (may_delegate and history_lookup
+                and not (supplemental_read or ask_skill_ids or component_lookup or web_search or attachment_lookup)):
+            delegated_history = model_call(messages=llm_messages, max_tokens=1800, lookup=True)
+        if delegated_history is not None:
+            delegated_reply = raw = delegated_history["reply"]
+            tool_calls = delegated_history["tool_calls"]
+            incomplete = delegated_history["incomplete"]
+        elif (supplemental_read or ask_skill_ids or component_lookup or history_lookup
                 or web_search or attachment_lookup):
             # Reuse the existing QA executor for server-selected professional
             # Skills and, only after an empty relevant evidence pass, the
@@ -2066,9 +2079,7 @@ class ModeRuntime:
             incomplete = bool(fallback.get("incomplete"))
             stop_reason = fallback.get("stop_reason")
         else:
-            if (model_call is not None and assembled_context is not None and not assembled_context.truncated_slots
-                    and not (turn_file_ids or mount_errors or memory_mount or assembled_context.attachment_context
-                             or assembled_context.evidence_context or (evidence_pack or {}).get("items"))):
+            if may_delegate:
                 delegated_reply = model_call(messages=llm_messages, max_tokens=1800)
             raw = delegated_reply if delegated_reply is not None else llm.chat(
                 messages=llm_messages,

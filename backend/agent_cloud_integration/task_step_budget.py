@@ -39,16 +39,19 @@ def validate_grant(value):
     caps = {"input": 1_000_000, "output": 2048, "total": 3_000_000}
     keys = {*caps, "phase", "model", "tokenizer"}
     digests = ("document_sha256", "history_sha256")
-    if (not isinstance(value, dict) or set(value) not in (keys, *(keys | {d} for d in digests))
+    lookup_keys = keys | {"history_sha256", "lookup_sha256", "model_calls"}
+    if (not isinstance(value, dict) or set(value) not in (keys, *(keys | {d} for d in digests), lookup_keys)
             or any(type(value[k]) is not int or not 1 <= value[k] <= cap for k, cap in caps.items())
             or not isinstance(value["phase"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["phase"])
             or not isinstance(value["model"], str) or not re.fullmatch(r"[\w./:-]{1,128}", value["model"], re.ASCII)
             or value["tokenizer"] not in ("utf8_bytes_conservative", "tiktoken")):
         raise ValueError("invalid task model grant")
-    for field in digests:
+    for field in (*digests, "lookup_sha256"):
         if field in value and (not isinstance(value[field], str)
                                or not re.fullmatch(r"[0-9a-f]{64}", value[field])):
             raise ValueError("invalid host message digest")
+    if "lookup_sha256" in value and (type(value["model_calls"]) is not int or not 2 <= value["model_calls"] <= 4):
+        raise ValueError("invalid history model-call grant")
     return value
 
 
@@ -83,6 +86,8 @@ class ModelCall:
         self.finish = None
         self.stop = None
         self.messages = None
+        self.lookup_snapshot = None
+        self.lookup_calls = []
 
     def bind_messages(self, document, history):
         if document is None and history is None and not ({"document_sha256", "history_sha256"} & self.grant.keys()):
@@ -99,7 +104,18 @@ class ModelCall:
             "grant": grant_digest(self.grant), "attempts": self.attempts,
             "estimate": self.estimate, "output": self.grant["output"],
             "usage": self.usage, "finish": self.finish, "stop": self.stop,
+            **({"lookup_calls": self.lookup_calls} if self.lookup_snapshot is not None else {}),
         }
+
+    def bind_lookup(self, snapshot):
+        from .ask_history import snapshot_digest
+
+        digest = self.grant.get("lookup_sha256")
+        if digest is None and snapshot is None:
+            return
+        if not digest or snapshot_digest(snapshot) != digest:
+            raise ValueError("history lookup snapshot does not match grant")
+        self.lookup_snapshot = snapshot
 
     def refuse(self, code):
         self.stop = code
@@ -173,6 +189,10 @@ class BudgetedTaskModelProvider:
             raise RuntimeError("task_model_grant_missing")
         call = bound[2]
         grant = call.grant
+        if call.lookup_snapshot is not None:
+            async for chunk in self._stream_lookup(call, messages=messages, tools=tools, model=model):
+                yield chunk
+            return
         if call.attempts or call.stop or tools or (model or self.default_model) != grant["model"]:
             call.refuse("task_model_grant_mismatch")
         estimate, _ = estimate_chat_tokens(messages, model=grant["model"], tokenizer=grant["tokenizer"])
@@ -213,6 +233,60 @@ class BudgetedTaskModelProvider:
         if call.finish != "stop":
             call.refuse("task_model_result_incomplete")
 
+    async def _stream_lookup(self, call, *, messages, tools, model):
+        from cpa_platform.model_input_estimate import estimate_chat_tokens
+        from .ask_history import TOOL
+
+        grant = call.grant
+        if (call.stop or call.attempts >= grant["model_calls"] or (model or self.default_model) != grant["model"]
+                or [spec.name for spec in tools] not in ([], [TOOL])):
+            call.refuse("task_model_grant_mismatch")
+        if call.attempts + 1 == grant["model_calls"]:
+            tools = []  # The final granted provider call is answer-only.
+        estimates = [{**m, "content": m.get("content") or ""} for m in messages]
+        if tools:
+            estimates.append({"role": "system", "content": json.dumps(
+                [spec.to_openai_tool() for spec in tools], ensure_ascii=False, separators=(",", ":"),
+            )})
+        estimate, _ = estimate_chat_tokens(estimates, model=grant["model"], tokenizer=grant["tokenizer"])
+        used = sum(item["usage"]["total_tokens"] for item in call.lookup_calls)
+        if estimate is None:
+            call.refuse("task_model_estimate_unavailable")
+        if estimate > grant["input"] or used + estimate + grant["output"] > grant["total"]:
+            call.refuse("turn_token_cap_exceeded")
+        usage = finish = None
+        tool_count = 0
+        call.attempts += 1
+        try:
+            async with aclosing(self._inner.stream_chat(
+                messages=messages, tools=tools, model=grant["model"], max_tokens=grant["output"],
+            )) as stream:
+                async for chunk in stream:
+                    if chunk.kind == "tool_call":
+                        tool_count += 1
+                        if (not tools or tool_count > 1 or chunk.tool_call is None or chunk.tool_call.tool_name != TOOL):
+                            call.refuse("task_model_grant_mismatch")
+                    elif chunk.kind == "usage" and chunk.usage and chunk.usage.authoritative:
+                        if usage is not None:
+                            call.refuse("turn_token_usage_unverified")
+                        usage = {key: getattr(chunk.usage, key) for key in _USAGE}
+                    elif chunk.kind == "done":
+                        finish = chunk.finish_reason
+                    yield chunk
+        except Exception:
+            call.stop = call.stop or "turn_token_usage_unverified"
+            raise RuntimeError(call.stop) from None
+        if (usage is None or any(type(v) is not int or v < 0 for v in usage.values())
+                or usage["prompt_tokens"] <= 0
+                or usage["total_tokens"] < usage["prompt_tokens"] + usage["completion_tokens"]):
+            call.refuse("turn_token_usage_unverified")
+        call.lookup_calls.append({"estimate": estimate, "usage": usage, "finish": finish})
+        if (usage["prompt_tokens"] > grant["input"] or usage["completion_tokens"] > grant["output"]
+                or used + usage["total_tokens"] > grant["total"]):
+            call.refuse("turn_token_cap_exceeded")
+        if finish != ("tool_calls" if tool_count else "stop"):
+            call.refuse("model_output_truncated" if finish == "length" else "task_model_result_incomplete")
+
 
 class BoundHostPrompt:
     """Use the existing host-assembled roles through the native model hook."""
@@ -225,14 +299,16 @@ class BoundHostPrompt:
             if bound is None or (ctx.actor.owner_key, ctx.thread_id) != bound[:2]:
                 raise RuntimeError("task_model_grant_missing")
             call = bound[2]
-            if call.messages is not None:
+            if ctx.step == 1 and call.messages is not None:
                 ctx = replace(ctx, messages=call.messages)
+            if call.lookup_snapshot is None and ctx.tools:
+                ctx = replace(ctx, tools=[])
             return await next_handler(ctx)
 
         registrar.on_before_model(before_model)
 
 
-def create_runtime(data_dir):
+def create_runtime(data_dir, *, enable_history_lookup=False):
     from contracts import PermissionMode
     from runtime import AgentCloudRuntime, AgentProfile
     from services.model import ModelConfig, OpenAICompatibleProvider
@@ -250,4 +326,8 @@ def create_runtime(data_dir):
     )
     for spec in runtime.tools.list_specs():
         runtime.tools.unregister(spec.name)
+    if enable_history_lookup:
+        from .ask_history import install_tool
+
+        install_tool(runtime.tools)
     return runtime

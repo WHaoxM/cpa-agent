@@ -41,6 +41,7 @@ def main() -> None:
     enable_resume_reports = os.environ.get("CPA_AGENT_CLOUD_RESUME_REPORTS") == "true"
     report_only = os.environ.get("CPA_AGENT_CLOUD_REPORT_ONLY") == "true"
     task_only = os.environ.get("CPA_AGENT_CLOUD_TASK_ONLY") == "true"
+    enable_lookup = os.environ.get("CPA_AGENT_CLOUD_ASK_LOOKUP") == "true"
     url = None
     try:
         port = loopback_port(_required("CPA_AGENT_CLOUD_LEARNING_ORIGIN"))
@@ -54,6 +55,8 @@ def main() -> None:
         _required("AGENT_LLM_MODEL")
         if os.environ.get("AGENT_CLOUD_MCP_CONFIG"):
             raise ValueError("候选不能加载外部 MCP 配置")
+        if enable_lookup and not task_only:
+            raise ValueError("会话回查需要任务专用候选进程")
         if report_only and (not enable_resume_reports or "CPA_AGENT_CLOUD_LEARNING_DB_URL" in os.environ
                             or os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") == "true"):
             raise ValueError("报告专用模式需要启用报告，且不能配置学习数据库或附件")
@@ -90,7 +93,7 @@ def main() -> None:
         if task_only:
             from .task_step_budget import create_runtime
 
-            runtime = create_runtime(data_dir)
+            runtime = create_runtime(data_dir, enable_history_lookup=enable_lookup)
         else:
             runtime = create_learning_progress_runtime(
                 mysql=database, tenant_id=TENANT, data_dir=data_dir,
@@ -100,6 +103,7 @@ def main() -> None:
         app = create_private_cloud_edge(
             runtime, token=token, enable_text_attachments=enable_text_attachments,
             enable_resume_reports=enable_resume_reports, enable_task_steps=task_only,
+            enable_history_lookup=enable_lookup,
         )
         uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False)
     finally:

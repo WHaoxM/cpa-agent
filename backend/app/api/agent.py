@@ -624,7 +624,7 @@ def _run_recorded_supervisor_turn(
             if candidate.ask_continuity:
                 from agent_cloud_integration.ask_continuity import AskModelCall
 
-                ask_model = AskModelCall(candidate, lease=turn_lease)
+                ask_model = AskModelCall(candidate, lease=turn_lease, session_id=session_id)
         if candidate is not None and ask_model is None:
             from agent_cloud_integration.flask_ask import (
                 run_learning_turn, run_resume_report_turn, run_text_attachment_turn,

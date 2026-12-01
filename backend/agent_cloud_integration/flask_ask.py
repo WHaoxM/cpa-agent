@@ -21,7 +21,8 @@ from .transport import (
 def client_for_selected_turn(*, scope, message, content_parts, interaction_mode, plan_mode,
                              confirmed_constraints, attachment_ids, voice_turn_id, use_memory):
     """Do not divert unrelated turns or accept client-controlled pilot settings."""
-    plain = bool(os.environ.get("CPA_AGENT_CLOUD_ASK_CONTINUITY") == "true"
+    plain = bool((os.environ.get("CPA_AGENT_CLOUD_ASK_CONTINUITY") == "true"
+                  or os.environ.get("CPA_AGENT_CLOUD_ASK_LOOKUP") == "true")
                  and not attachment_ids and isinstance(content_parts, list)
                  and len(content_parts) == 1 and content_parts[0] == {"type": "text", "text": message})
     owner = os.environ.get("CPA_AGENT_CLOUD_ASK_STUDENT" if plain else "CPA_AGENT_CLOUD_LEARNING_STUDENT")
