@@ -85,16 +85,24 @@ test("mock-univ end-to-end callback returns canonical CampusIdentity with scorin
     body: JSON.stringify({
       ticket: "MOCK-ST-20230099",
       callback_url: "https://cpa.local/cb",
+      user_id: "usr_demo_001",
     }),
   });
   assert.equal(cbRes.status, 200);
   const body = (await cbRes.json()) as {
     status: string;
     identity: { school_code: string; external_uid: string; scoring_effect: string };
+    binding: { binding_id: string; user_id: string };
   };
   assert.equal(body.status, "verified");
   assert.equal(body.identity.external_uid, "20230099");
   assert.equal(body.identity.scoring_effect, "none");
+  assert.equal(body.binding.user_id, "usr_demo_001");
+
+  const bindRes = await app.request("/v1/campus/mock-univ/bindings/20230099");
+  assert.equal(bindRes.status, 200);
+  const bound = (await bindRes.json()) as { user_id: string };
+  assert.equal(bound.user_id, "usr_demo_001");
 
   const jobsRes = await app.request("/v1/campus/mock-univ/jobs");
   assert.equal(jobsRes.status, 200);

@@ -66,11 +66,13 @@ cpa-agent/
 
 | 类别 | 具体服务 | 唯一允许直连的域 | 隔离红线 |
 |---|---|---|---|
-| **基础有状态存储** | **MySQL** | `intel-pipeline`（标准本体 + Bronze/Silver/Gold）<br>`cpa-core`（私有用户/简历/漏斗表） | `agent-cloud` **不直连业务 MySQL**，仅通过 MCP 交互 |
+| **基础有状态存储** | **MySQL** | `intel-pipeline`（标准本体 + Bronze/Silver/Gold）<br>`cpa-core`（私有用户/简历/漏斗表）<br>`account-billing`（`auth_*` / `billing_*`）<br>`campus-hub`（`campus_*`） | `agent-cloud` **不直连业务 MySQL**，仅通过 MCP / 验签 JWT 交互 |
 | | **Neo4j** | `intel-pipeline`（**只写公共子图 ①②③**）<br>`cpa-core`（**独占读写私有子图 ④**） | `agent-cloud` **不直连 Neo4j**；`intel-pipeline` 代码层硬拒绝写 ④ |
-| | **Redis** | `intel-pipeline`（写 `taxonomy:aliases:v{N}`）<br>`cpa-core`（只读共享别名 + 会话） | 按 DB index 与键前缀隔离 |
+| | **Redis** | `intel-pipeline`（写 `taxonomy:aliases:v{N}`）<br>`cpa-core`（只读共享别名 + 会话）<br>`account-billing`（OTP / 限流 / Session） | 按 DB index 与键前缀隔离 |
+| **认证、支付与短信** | 微信支付 V3 / 支付宝 (`alipay-sdk`) / 阿里云·腾讯云短信 | **`domains/account-billing/` 独占** | 仅签发标准 JWT（`auth_jwt_claims.schema.json`）；下游域无状态验签，绝不触碰支付/短信密钥 |
+| **高校外部系统** | 四川轻化工大学 (`suse/10622`) 等 N 所高校 CAS / OIDC / 就业接口 | **`domains/campus-hub/` 独占** | 一校一适配器，对外只吐 `campus_identity.schema.json`（`scoring_effect="none"`）；未授权不爬虫 |
 | **外部情报源与采集 Sidecar** | Tencent / Ashby / Greenhouse / Remotive / GitHub / ESCO / V2EX RSS<br>+ `RSSHub` / `TrendRadar MCP` / `Bocha` / `Tavily` | **`domains/intel-pipeline/` 独占** | 其他域绝不私自抓网写业务库；实时搜索必须回流 Bronze→Silver→Gold |
-| **通用外部工具 MCP** | `time` / `fetch` / `deepwiki` / `context7` | **`domains/agent-cloud/`**（`mcp.public.yaml`） | 仅提供领域无关工具，不写业务真相 |
+| **通用外部工具 MCP & 合规** | `time` / `fetch` / `deepwiki` / `context7`<br>+ 内容安全审核 / 推送分发 / 对象存储直传 | **`domains/agent-cloud/`**（L3 插件与 `mcp.public.yaml`） | 仅做通用协议、安全护栏与预算限流，不写业务真相 |
 | **独立重算 Sidecar** | `parse-sidecar`（PDF 版面 / OCR / MinerU） | **`domains/cpa-core/document_intelligence`** | 异步队列调用，防止大文件 OOM 拖垮在线服务 |
 | **可观测与评测飞轮** | `Langfuse`（可选自托管 Docker） | `agent-cloud`（上报 Trace）+ `evals/`（拉取 Bad Case） | 纯旁路，不可用时绝不影响主链路 |
 
@@ -80,19 +82,30 @@ cpa-agent/
 
 ```mermaid
 flowchart TB
-    CLIENTS["clients/* (Web 工作台 / 移动端 PA)"] --> PROFILE["deploy/profiles/mobile-career-pa.yaml"]
+    CLIENTS["clients/* (Web 工作台 / 移动端 PA)"]
+    CLIENTS -->|短信登录/注销/微信·支付宝下单| AB["domains/account-billing/ (TS · 认证 + 支付 + 权益)"]
+    CLIENTS -->|Bearer JWT + SSE| PROFILE["deploy/profiles/mobile-career-pa.yaml"]
 
-    PROFILE --> AC["domains/agent-cloud/ (微内核 + PA 运行时)"]
-    AC -->|只读 MCP (5工具)| IP["domains/intel-pipeline/ (公共情报域)"]
-    AC -->|Owner 绑定私有 MCP (6工具)| CC["domains/cpa-core/ (私有业务域)"]
+    SCHOOLS["N 所高校系统 (首批: 四川轻化工大学 suse/10622)"] --> CH["domains/campus-hub/ (TS · 多校适配网关)"]
+    CH -->|标准身份绑定| AB
+    CH -.标准化校招事件.-> IP
+
+    AB -.JWT 验签 / 套餐配额 / 注销广播.-> AC
+    AB -.注销清理事件.-> CC
+
+    PROFILE --> AC["domains/agent-cloud/ (Python · 微内核 + L3 安全/扩展)"]
+    AC -->|只读 MCP (5工具)| IP["domains/intel-pipeline/ (Python · 公共情报域)"]
+    AC -->|Owner 绑定私有 MCP (6工具)| CC["domains/cpa-core/ (Python · 私有业务域)"]
 
     AC --> M_AC["远端模型槽位<br/>AGENT / VISION / REFLECT"]
-    AC --> EXT_MCP["通用公开 MCP<br/>(time / fetch / deepwiki)"]
+    AC --> EXT_MCP["通用公开 MCP & 内容安全"]
     AC -.旁路 Trace.-> LF["Langfuse (可选)"]
 
     IP --> M_IP["可选抽取小模型<br/>INTEL_EXTRACT_MODEL"]
-    IP --> EXT_DATA["外部采集源 & Sidecar<br/>(直连API / RSSHub / TrendRadar / Bocha)"]
+    IP --> EXT_DATA["外部采集源 & Sidecar"]
     IP -->|写公共表 / 子图①②③| INFRA["基础存储 (MySQL · Neo4j · Redis)"]
+    AB -->|写 auth_* / billing_*| INFRA
+    CH -->|写 campus_*| INFRA
 
     CC -->|写私有表 / 子图④| INFRA
     CC -->|异步解析| PARSE["parse-sidecar (独占挂载 models/)"]

@@ -2,7 +2,7 @@
 
 This directory contains active engineering docs, historical notes, generated diagrams, and competition-writing material. Not every file here is current source of truth.
 
-**Start with [Current Work](current-work.md)** for a short, dated view of active workstreams and where to read next. It is a navigation snapshot, not a replacement for live runtime evidence or the source-of-truth order below.
+**Start with [Monorepo Architecture](architecture/monorepo-architecture.md)** for the current 5-domain Python + TypeScript monorepo topology (`agent-cloud`, `intel-pipeline`, `cpa-core`, `account-billing`, `campus-hub`), and [Current Work](current-work.md) for active legacy `backend/` migration snapshots.
 
 For the dated Q1/Q3/Q4 acceptance split, see the [next-stage acceptance audit](reports/2026-10-17-next-stage-acceptance-audit.md); its incomplete gates are not release approval.
 The latest local Q1 hash-locked image build and cold-restore replay have a [focused evidence report](reports/2026-10-17-q1-hash-image-offline-replay.md); the separate offline Dockerfile and wheelhouse are local artifacts, not a published release.
@@ -43,7 +43,7 @@ Folders may be created lazily when the first current document of that type is ne
 - [Code Wiki](archive/2026-10/CODE_WIKI.md) — generated in 2026-06; its default Agent, Python, route and deployment descriptions are superseded by current code and focused docs.
 - [Development log](archive/2026-10/dev_log.md) and [bug log](archive/2026-10/bug_log.md) — early chronological notes, useful for archaeology but not current task state.
 - [Relational database design](archive/2026-10/database_design.md) and [multi-store schema draft](archive/2026-10/arch_v2_db_schema.md) — historical drafts. Current MySQL structure is verified from Alembic migrations, live schema and [the migration runbook](runbooks/mysql-migrations.md); do not rely on ignored local `.trae/` rules as a distributable source of truth.
-- `jd_cleaner_usage.md` — a ReAct-oriented legacy usage note. `JdCleanerTool` and `cleaning_data/p1_LLM.py` still exist, so it is retained for the explicit legacy path; the default `/api/agent/chat` route enters the supervisor instead. Recheck the actual route and inputs before following this note.
+- [2026-12 Legacy Archive](archive/2026-12/) — archived `jd_cleaner_usage.md` (superseded by `domains/intel-pipeline/`) and legacy monolithic Flask `.mmd`/`.svg` diagrams (`current-system-overview.*`, `agent-context-flow.*`, `agent-turn-state-machine.*`, `agent-runtime-diagrams.md`), superseded by `architecture/monorepo-architecture.md`.
 
 Historical competition material, generated diagrams, arch_v2 layer specs, and personal deliverables have been moved to `archive/2026-07/` and `../archive/personal-deliverables/`. Both are local-only ignored archives, not guaranteed to exist in a fresh clone. The five `archive/2026-10/` files linked above belong with this navigation change; keep their old-path removals and new archived copies together in review or replay.
 
