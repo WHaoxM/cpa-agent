@@ -753,12 +753,55 @@ flowchart LR
 - **来源变化对照**：`run_80271b7e406c49a796123306c6f43454` 的候选 `trn_e63fdb3dfa6b426a` 同样先读两页并完成，原 worker 退出后从真实学习页取消第 3 章的已学标记（200，权威记录为 0%、未完成）。接管仍只发 GET，结算实际 1,453 token/两次工具；因摘要已变，步骤为 `resource_read_result_unverified`，任务 `failed / terminal`，原页面显示未发布结论，原任务会话无最终资料、没有写入成果。保留崩溃前已写入的那条开始事件，不用过时回执补成有效读结果。
 - **边界与清理**：无可核验回执保留待核对，不自动补发；跨发布不得用不匹配的旧绑定，停用试点前先处理在途步骤。短 TXT、其他来源、取消/撤权并发、缺失回执及确定性收尾进程中断不计为本切片验收。冻结 257 条路由逐条一致。停止隔离服务，清理两账号、三任务/会话、检查点、四条进度、合成课程/章、十项归属明确的 Redis 条目及三原生回合/搜索索引。复用的 QA 浏览器配置和空 SQLite 基线留在原项目 QA 目录。无 CPA 业务域或通用 Agent Cloud 源码改动，默认不切换，不推送、不部署。
 
+**切片 Q：原「自动处理」短 TXT 在 worker 退出后可只读结算。**
+
+```text
+backend/
+├── agent_cloud_integration/task_worker.py                [候选接线：只读回执、记录与重新核验]
+└── app/services/agent_runtime/
+    ├── student_task.py                                   [复用原证据投影，提供中性的已读取回调]
+    ├── agent_run_store.py                                [把宿主凭据与原阶段绑定一起持久化]
+    └── agent_run_executor.py                             [沿用认领、用量、验答和会话结算]
+```
+
+```mermaid
+flowchart LR
+  UI[原自动处理] --> API[原任务与附件入口]
+  API --> Worker[宿主 Lead 与原附件读取]
+  Worker --> SQL[(MySQL 阶段与已读凭据)]
+  Worker --> Candidate[原生模型回合]
+  SQL --> Recover[替换 worker]
+  Candidate -->|原阶段 GET| Recover
+  API -->|本人当前文件与会话| Recover
+  Recover --> SQL
+  SQL --> UI
+```
+
+```mermaid
+flowchart LR
+  A[单个已就绪完整短 TXT] --> B[记录原 Lead 用量与已读版本]
+  B --> C[原生答复持久化]
+  C --> D[旧 worker 退出 租约过期]
+  D --> E[新认领只读原回执]
+  E --> F[核对当前文件与原答复]
+  F -->|一致| G[结算并从原会话回读]
+  F -->|不一致| H[保留核验用量 不发布旧答复]
+```
+
+实施顺序：先复现旧宿主在实际短 TXT 模型完成后的进程退出，再扩展同一已验证阶段绑定，最后验证原材料不变及权威解析正文改变。沿用已锁定原生阶段回执、原事件折叠和 GET，不加候选端接口、附件处理、业务域、Vue 或公开路由。
+
+- **基线**：`e8b6e9b7`、原 Vue `2212a11`「自动处理」、隔离真实 Flask/MySQL/Redis/Celery 与 `qwen-plus`；独立 browser-use CLI 上传新合成短 TXT，真实发任务 `run_5dae54cdb81d4244a9a8d23b1ad38f8e`。保持业务代码不变，QA 只将认领租约设为 50 秒、每 10 秒续租，并在原生 POST 成功返回后、宿主结算前终止进程。真实原生回合 `trn_159eac9d64cb4d45` 已完成（1,466 token）；租约自然到期后仍为 `needs_reconciliation / worker_claim_expired`，原页面显示「需要核对执行结果」。
+- **接线**：原 Lead 选中上传材料后仍用原附件读取、完整性判断和事件。中性已读取回调把单份、已完整读取且不超过试点 4,000 字节的短 TXT 的文件引用、解析正文版本、讨论摘要和已观测的单次 Lead 用量与原候选阶段一同写入 MySQL；不保存原文或提示词，内部检查点不出现在任务读接口。新 worker 只 GET 原回合，恢复原步骤预算内的 Lead 和候选用量，不重跑 Lead、重挂载、重复记读取事件或重复发送模型。按当前 owner/session/focus、挂载和原解析读取范围/摘要重新核验，并使用现有答复脱敏和学生提交材料校验，再发布原会话。无宿主凭据的旧绑定、超范围或者不可核验回执不放宽接管边界。
+- **原页面实证**：关停 CLI 后，串行 Playwright MCP 上传另一个新 TXT，从原按钮发 `run_60ce6f111d774543b825fef494d4188c`；相同故障后回读原生 `trn_3b505e0b00924af9`。两次认领、一次步骤、只有一对真实读取事件，重开 `session_941f8489169f` 显示正文独有的 `SLATE-HARBOR-71`，附件仍是本人已挂载、标记「本次全文 / 学生提交未核验」。原会话与任务答复一致，`completed / terminal`，宿主 Lead 997 + 原生 1,454，共 2,451 token（原单步上限 16,000），无业务成果。显式再次投递该 run 被认领门拒绝、无额外原生回合。另一登录账号查任务、事件、会话、附件分别为 404、404、403、403，无正文。
+- **来源对照**：只改 MySQL 里的附件正文镜像不会改变运行时读取；独立复验中同 ID 仍读取磁盘解析目录里的原文，`run_c0d975afc85c4baca17e8abae4ea88d1` 正常回接，不能把这次当作变更被拒。另起 `run_95a21d305185489c95fc26e9cd410c49`，候选 `trn_29280501193840cd` 完成后、接管前，用现有附件持久化入口在隔离夹具同长度改一处权威解析正文，并用原 `read_window` 确认读到新内容。新 worker 仍只发 GET，保留 Lead 997 + 原生 1,468 共 2,465 token；步骤 `resource_read_result_unverified`，原任务 `failed / terminal`，会话无最终附件答复、无成果，不发布旧资料。
+- **边界与清理**：本轮仅覆盖首次完整短 TXT 阶段的回执接管；多文件、窗口续读、长文、OCR、语音、无回执及其他掉线边界未等效。257 条冻结路由逐条一致。停止隔离服务、回收两个账号、四个任务和会话、对应检查点与四份合成文件和解析/挂载副本（16 个文件）、专属 Redis 和四原生回合及搜索索引；沿用已清空的 QA 运行基线。默认 Agent 不切换，不部署、不推送。
+
 **退役前未覆盖的实际消费者**：
 
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
 | 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；试点已接通短会话无工具最终调用及其同键重放，并验证限定长度的长会话原生检索和原文回读。超界历史、长上下文压力、其他证据/工具组合及回退仍依赖旧运行时。 |
-| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证暂停/恢复、显式保存、无资料步骤接管、单份短 TXT 答复、自然语言补充修订，以及原通用任务 API 和「自动处理」分别在原单步预算内读取本人学习进度；「自动处理」另已验该学习步骤的跨 worker 回执接管和资料变化拒绝发布。其他带资料任务、多资源/多步骤工具、其他资料接管与跟进意图和故障均未等效。不换队列、不导入 SQLite。 |
+| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证暂停/恢复、显式保存、无资料步骤接管、单份短 TXT 答复、自然语言补充修订，以及原通用任务 API 和「自动处理」分别在原单步预算内读取本人学习进度；「自动处理」另已验学习步骤和单份完整短 TXT 的跨 worker 回执接管与来源变化拒绝发布。其他带资料任务、多资源/多步骤工具、其他接管及跟进意图和故障均未等效。不换队列、不导入 SQLite。 |
 | 媒体、语音、报告/规划/职业探索 | 原媒体仍负责上传、解析、挂载和回访；隔离候选可消费单份有界 TXT，并回读单份明确引用报告的状态/限制、目录及短章节。超预算文本连续读取、语音、OCR、完整报告分析、规划及职业探索仍依赖原服务；没有逐项同等替换，不能删除原模块。 |
 
 **收尾和限度**：旧切片中标记 browser-use CLI 缺 daemon 的验证不追溯为通过。切片 O 使用项目目录下的独立 Chrome 配置及 loopback CDP 恢复 CLI，再关停该会话，串行使用独立 Playwright MCP。旧切片遗留的 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍单独管理；Python 3.11 环境供后续阶段复用。默认旧运行时未切换，不部署、不推送。

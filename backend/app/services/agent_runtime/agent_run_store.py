@@ -2291,6 +2291,7 @@ class AgentRunRepository:
     def bind_candidate_step_dispatch(
         self, run_id: str, *, student_id: str, plan_version: int, step_index: int,
         expected_contract_revision: int, claim_token: str, binding: Mapping[str, Any],
+        document_checkpoint: Optional[Mapping[str, Any]] = None,
     ) -> None:
         """Record a private provider binding before dispatch, under the original claim."""
         from agent_cloud_integration.task_step_budget import phase_key, validate_binding
@@ -2301,7 +2302,12 @@ class AgentRunRepository:
         if not claim_token:
             raise ValueError("invalid candidate step binding")
         validate_binding(binding, phase=phase_key(run_id, expected_contract_revision, plan_version, step_index))
-        encoded, digest = _canonical_json({"candidate_step": dict(binding)}, max_bytes=_MAX_RESULT_BYTES)
+        value = {"candidate_step": dict(binding)}
+        if document_checkpoint is not None:
+            from agent_cloud_integration.task_worker import validate_document_checkpoint
+
+            value["document_checkpoint"] = validate_document_checkpoint(document_checkpoint, binding["grant"])
+        encoded, digest = _canonical_json(value, max_bytes=_MAX_RESULT_BYTES)
         with self._utc_transaction() as conn:
             run = self._locked_run(conn, run_id=run_id, student_id=student_id)
             self._assert_current_claim(conn, run_id, claim_token)
@@ -2338,18 +2344,24 @@ class AgentRunRepository:
         try:
             value = _decode_json(step["result_json"], expected_type=dict, field="candidate dispatch")
             _, digest = _canonical_json(value, max_bytes=_MAX_RESULT_BYTES)
-            if set(value) != {"candidate_step"} or digest != step["result_sha256"]:
+            if (set(value) not in ({"candidate_step"}, {"candidate_step", "document_checkpoint"})
+                    or digest != step["result_sha256"]):
                 return None
             binding = validate_binding(value["candidate_step"], phase=phase_key(
                 run["run_id"], revision, version, step["step_index"],
             ))
-            # A document still needs a dedicated takeover contract. A learning
-            # read can be reconstructed by the host and checked by its digest.
+            result = {"step_index": step["step_index"], "binding": binding}
             if "document_sha256" in binding["grant"]:
+                from agent_cloud_integration.task_worker import validate_document_checkpoint
+
+                result["document_checkpoint"] = validate_document_checkpoint(
+                    value.get("document_checkpoint"), binding["grant"],
+                )
+            elif "document_checkpoint" in value:
                 return None
         except (ValueError, AgentRunStoreError):
             return None
-        return {"step_index": step["step_index"], "binding": binding}
+        return result
 
     def candidate_readback_for_claim(self, run_id: str, *, student_id: str, claim_token: str):
         run_id = _run_id_value(run_id)
@@ -3622,6 +3634,7 @@ class AgentRunRepository:
                 _, result_hash = _canonical_json(result, max_bytes=_MAX_RESULT_BYTES)
                 if result_hash != item["result_sha256"]:
                     raise AgentRunStoreError("Persisted Agent step result hash does not match")
+                result.pop("document_checkpoint", None)
             steps.append({
                 "step_index": int(item["step_index"]),
                 "role": item["role"],

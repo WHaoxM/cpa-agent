@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 
 from cpa_platform.auth_context import Principal, RequestScope
 from cpa_platform.redaction import redact_text
@@ -55,6 +56,84 @@ def document_source(snapshot, *, student_id, session_id, run_id, mysql):
             and type(file["size_bytes"]) is int and 0 < file["size_bytes"] <= 4000):
         return ids[0]
     return None
+
+
+def validate_document_checkpoint(checkpoint, grant):
+    """A bounded host-only read receipt and the already billed routing call."""
+    if (not isinstance(checkpoint, dict) or set(checkpoint) != {"version", "result", "lead_usage"}
+            or type(checkpoint["version"]) is not int or checkpoint["version"] != 1
+            or "document_sha256" not in grant):
+        raise ValueError("invalid document checkpoint")
+    result, usage = checkpoint["result"], checkpoint["lead_usage"]
+    if (not isinstance(result, dict) or set(result) != {
+            "agent", "goal_summary", "compared_roles", "document_action", "state", "files",
+            "evidence_summary", "continuation", "document_reads", "discussion_context"}
+            or result["agent"] != "resume_preparation" or result["state"] != "discussing"
+            or result["document_action"] not in ("discuss", "continue", "restart")
+            or result["continuation"] != []):
+        raise ValueError("invalid document evidence projection")
+    rows = [result[k] for k in ("files", "document_reads", "evidence_summary")]
+    if not all(isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict) for items in rows):
+        raise ValueError("invalid document coverage")
+    file, read, evidence = (items[0] for items in rows)
+    if (set(file) != {"file_id", "name"} or not re.fullmatch(r"file_[A-Za-z0-9]+", str(file["file_id"]))
+            or not isinstance(file["name"], str) or not file["name"].lower().endswith(".txt")
+            or set(read) != {"file_id", "version", "window_start", "next_offset", "complete"}
+            or read["file_id"] != file["file_id"] or not re.fullmatch(r"[a-f0-9]{64}", str(read["version"]))
+            or read["window_start"] != 0 or read["complete"] is not True
+            or type(read["next_offset"]) is not int or not 1 <= read["next_offset"] <= 4000
+            or evidence != {"name": file["name"], "status": "read", "coverage": "本次全文",
+                            "provenance": "student_submitted_unverified"}):
+        raise ValueError("invalid document read proof")
+    if (not isinstance(usage, dict) or usage.get("status") != "observed"
+            or usage.get("call_count") != 1 or not isinstance(usage.get("calls"), list)
+            or len(usage["calls"]) != 1 or not isinstance(usage["calls"][0], dict)
+            or not isinstance(usage["calls"][0].get("usage"), dict)):
+        raise ValueError("document lead usage unverified")
+    tokens = usage["calls"][0]["usage"]
+    if (set(tokens) != {"prompt_tokens", "completion_tokens", "total_tokens"}
+            or any(type(value) is not int or value < 0 for value in tokens.values())
+            or tokens["total_tokens"] < tokens["prompt_tokens"] + tokens["completion_tokens"]
+            or tokens["total_tokens"] != usage.get("reported_total_tokens")
+            or tokens["total_tokens"] + grant["total"] != usage.get("turn_token_cap")):
+        raise ValueError("document grant does not match original usage")
+    discussion = result["discussion_context"]
+    if (not isinstance(discussion, dict)
+            or not re.fullmatch(r"[a-f0-9]{64}", str(discussion.get("source_digest", "")))
+            or discussion.get("answer_validation_retries") != 0):
+        raise ValueError("invalid original discussion proof")
+    return checkpoint
+
+
+def document_checkpoint_is_current(checkpoint, snapshot, *, student_id, session_id, run_id, mysql):
+    from app.services.agent_runtime.media.document_access import assert_document_access, read_window
+    from app.services.agent_runtime.media.file_store import get_agent_file_service
+    from app.services.agent_runtime.student_task import _student_discussion, document_read_version
+    from app.services.agent_runtime.task_context import digest
+
+    result = checkpoint["result"]
+    proof = result["document_reads"][0]
+    fid = document_source(snapshot, student_id=student_id, session_id=session_id, run_id=run_id, mysql=mysql)
+    if fid != proof["file_id"]:
+        return False
+    try:
+        assert_document_access(fid, student_id=student_id, session_id=session_id)
+    except PermissionError:
+        return False
+    meta = get_agent_file_service().get(fid)
+    window = read_window(fid, offset=0, max_chars=4000)
+    discussion = _student_discussion(mysql, session_id, student_id)
+    return bool(meta and window.complete and window.filename == result["files"][0]["name"]
+                and len(window.text) == proof["next_offset"]
+                and document_read_version(meta, window.text) == proof["version"]
+                and digest(discussion["messages"]) == result["discussion_context"]["source_digest"])
+
+
+def restore_document_lead(checkpoint, ledger):
+    # Projected call metadata is authoritative; content or tool input was
+    # never checkpointed. Charge this prefix before validating the readback.
+    lead = checkpoint["lead_usage"]["calls"][0]
+    ledger["calls"].append({**lead, "preflight": {"reason": lead["preflight_reason"]}})
 
 
 def bind_document_model(packet, *, execute, source_is_current):

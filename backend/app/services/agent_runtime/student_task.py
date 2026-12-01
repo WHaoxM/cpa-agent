@@ -67,7 +67,8 @@ def _bind_analysis(mysql, session_id, owner, run_id, exploration, message, round
         conn.execute(text('UPDATE career_exploration SET revision=revision+1 WHERE exploration_id=:eid'), {'eid': eid})
 
 
-def run_step(*, mysql, snapshot, run_id, owner, session_id, repository, claim_token, invoke, packet, board):
+def run_step(*, mysql, snapshot, run_id, owner, session_id, repository, claim_token, invoke, packet, board,
+             on_document_prepared=None):
     from .experts_lead import task_lead_decide
     from ..career_exploration import ExplorationService
     from .modes import InteractionMode
@@ -152,9 +153,16 @@ def run_step(*, mysql, snapshot, run_id, owner, session_id, repository, claim_to
             material = {'state':'partial' if output.get('incomplete') else 'discussing','files':[],
                         'evidence_summary':[{'name':'当前已确认简历','status':'partial' if output.get('incomplete') else 'read'}]}
         else:
+            def prepared(material):
+                on_document_prepared({
+                    **{key: value for key, value in result.items() if key != 'reply'},
+                    **material,
+                })
+
             output, material = _resume_read(mysql, ids, owner, session_id, previous, snapshot['message'],
                                              run_id, repository, claim_token, invoke, board,
-                                             read_action=decision.get('document_action', 'discuss'))
+                                             read_action=decision.get('document_action', 'discuss'),
+                                             on_prepared=prepared if on_document_prepared else None)
         result.update(material, reply=output['reply'])
     else:
         # Pin the selected domain before reading/executing it. A resume read
@@ -247,7 +255,13 @@ def _validate_submitted_reply(reply):
     return reply
 
 
-def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repository, claim_token, invoke, board, *, read_action='continue'):
+def document_read_version(meta, full_text):
+    return digest({'bytes': meta.get('content_sha256'),
+                   'text': hashlib.sha256(full_text.encode()).hexdigest()})
+
+
+def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repository, claim_token, invoke, board,
+                 *, read_action='continue', on_prepared=None):
     from .media.file_store import get_agent_file_service
     from .media.session_resources import mount_resources
     from .media.document_access import read_window, _full_text
@@ -277,7 +291,7 @@ def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repos
     for meta in files:
         repository.record_resource_read(run_id, student_id=owner, claim_token=claim_token, label='上传的简历', phase='started')
         full_text, _ = _full_text(meta['file_id'])
-        text_version = digest({'bytes': meta.get('content_sha256'), 'text': hashlib.sha256(full_text.encode()).hexdigest()})
+        text_version = document_read_version(meta, full_text)
         prior = previous_positions.get(meta['file_id'])
         if prior and prior['version'] != text_version:
             raise TaskContextConflict('原文件版本已变化，请重新读取，不沿用旧位置')
@@ -311,6 +325,13 @@ def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repos
     packet.lean = True  # The current question occurs once, after the original source.
     packet.student_discussion = [m['text'] for m in discussion['messages']]
     packet.validate()
+    material = {'state': 'partial' if positions or any(r['status'] != 'read' for r in receipts) else 'discussing',
+                'files': [{'file_id': m['file_id'], 'name': m['filename']} for m in files],
+                'evidence_summary': receipts, 'continuation': positions, 'document_reads': checkpoints,
+                'discussion_context': {'coverage': discussion['coverage'], 'message_count': len(discussion['messages']),
+                                       'source_digest': digest(discussion['messages']), 'answer_validation_retries': 0}}
+    if on_prepared is not None:
+        on_prepared(material)
     from dataclasses import replace
     for attempt in range(2):
         output = invoke(packet, board, session_id, allow_tools=False, interaction_mode=InteractionMode.ASK,
@@ -327,11 +348,8 @@ def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repos
             # Repair only a concrete delivery/trust contract violation. A
             # second model must not invent semantic reasons to veto students.
             packet=replace(packet,goal=goal+'\n上一份候选未通过交付边界：直接交付本次实际读取的答复，不能让学生等候一个没有运行的后续过程；不得称学生提交的材料已核验。只依据原文及学生后来的纠正，保留未知。')
-    return output, {'state': 'partial' if positions or any(r['status'] != 'read' for r in receipts) else 'discussing',
-                    'files': [{'file_id': m['file_id'], 'name': m['filename']} for m in files],
-                    'evidence_summary': receipts, 'continuation': positions, 'document_reads': checkpoints,
-                    'discussion_context': {'coverage': discussion['coverage'], 'message_count': len(discussion['messages']),
-                                           'source_digest': digest(discussion['messages']), 'answer_validation_retries': attempt}}
+    material['discussion_context']['answer_validation_retries'] = attempt
+    return output, material
 
 
 def _student_discussion(mysql, session_id, owner):

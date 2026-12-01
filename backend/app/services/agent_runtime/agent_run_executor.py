@@ -178,6 +178,7 @@ class AgentRunExecutor:
     def _take_over_bound_step(self, run, contract, readback, run_id, student_id, claim_token) -> bool:
         """Read the original active phase before consulting an interrupted graph checkpoint."""
         from agent_cloud_integration import task_learning
+        from agent_cloud_integration.task_worker import DOCUMENT_RELEASE
         from .expert_capabilities import CapabilitySelectionError, resolve_explicit_capability
         from .resource_access_policy import explicitly_forbids_personal_reads, validate_no_read_plan
 
@@ -185,6 +186,7 @@ class AgentRunExecutor:
         steps = plan.get("steps") or []
         release = (plan.get("metadata") or {}).get("runtime_release") or {}
         binding = readback["binding"]
+        document_checkpoint = readback.get("document_checkpoint")
         snapshot = self.repository.get_input_snapshot_for_owner(run_id, student_id=student_id)
         try:
             capability = resolve_explicit_capability(snapshot)
@@ -197,6 +199,10 @@ class AgentRunExecutor:
             if "learning_sha256" in binding["grant"]:
                 scope_is_valid = (not no_reads and task_learning.selected(snapshot, contract, capability)
                                   and isinstance(release.get(task_learning.RELEASE), dict))
+            elif document_checkpoint is not None:
+                scope_is_valid = (contract is not None and not no_reads and not (contract.reads or contract.writes)
+                                  and task_learning.is_student_task(capability)
+                                  and isinstance(release.get(DOCUMENT_RELEASE), dict))
             else:
                 scope_is_valid = (no_reads and not (contract.reads or contract.writes)
                                   and capability is not None
@@ -217,7 +223,9 @@ class AgentRunExecutor:
         return self._execute_step(
             run_id, student_id, claim_token, snapshot, plan, steps[0], Blackboard(),
             session_id=str(run.get("session_id") or ""), task_contract=contract,
-            task_token_cap=binding["grant"]["total"], candidate_readback=binding,
+            task_token_cap=(document_checkpoint["lead_usage"]["turn_token_cap"]
+                            if document_checkpoint is not None else binding["grant"]["total"]),
+            candidate_readback=binding, document_checkpoint=document_checkpoint,
         )
 
     def _build_graph(self, checkpointer, run_id: str, student_id: str, claim_token: str):
@@ -1030,7 +1038,8 @@ class AgentRunExecutor:
                       *, session_id: str, task_contract: Optional[TaskContract] = None,
                       task_token_cap: Optional[int] = None,
                       task_usage: Optional[Dict[str, Any]] = None,
-                      candidate_readback: Optional[Dict[str, Any]] = None) -> bool:
+                      candidate_readback: Optional[Dict[str, Any]] = None,
+                      document_checkpoint: Optional[Dict[str, Any]] = None) -> bool:
         from .modes import InteractionMode
         from .plan import build_plan_packets
 
@@ -1105,8 +1114,33 @@ class AgentRunExecutor:
                 payload=payload,
             )
 
+        prepared_document = None
+
+        def on_document_prepared(material):
+            nonlocal prepared_document
+            prepared_document = material
+
         def call_candidate(release, **model_request):
-            from agent_cloud_integration.task_worker import execute_step
+            from agent_cloud_integration.task_worker import execute_step, validate_document_checkpoint
+
+            def bind_dispatch(binding):
+                checkpoint = None
+                if prepared_document is not None and "document_sha256" in binding["grant"]:
+                    try:
+                        checkpoint = validate_document_checkpoint({
+                            "version": 1, "result": prepared_document,
+                            "lead_usage": _project_step_model_usage(usage_ledger),
+                        }, binding["grant"])
+                    except ValueError:
+                        # Outside the complete short-read takeover contract;
+                        # keep the existing model delegation without recovery.
+                        pass
+                self.repository.bind_candidate_step_dispatch(
+                    run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
+                    step_index=int(step["step_index"]), claim_token=claim_token,
+                    expected_contract_revision=task_contract.revision, binding=binding,
+                    **({"document_checkpoint": checkpoint} if checkpoint is not None else {}),
+                )
 
             return execute_step(
                 request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
@@ -1114,11 +1148,7 @@ class AgentRunExecutor:
                 plan_version=plan["plan_version"], step_index=step["step_index"],
                 contract=task_contract, task_usage=task_usage, release=release,
                 claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
-                bind_dispatch=lambda binding: self.repository.bind_candidate_step_dispatch(
-                    run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
-                    step_index=int(step["step_index"]), claim_token=claim_token,
-                    expected_contract_revision=task_contract.revision, binding=binding,
-                ),
+                bind_dispatch=bind_dispatch,
                 **model_request,
             )
 
@@ -1205,9 +1235,12 @@ class AgentRunExecutor:
                 )
                 call_cap = min(call_cap, one_call_cap) if call_cap is not None else one_call_cap
             from agent_cloud_integration import task_learning
+            from agent_cloud_integration.task_worker import DOCUMENT_RELEASE
             learning_release = runtime_release.get(task_learning.RELEASE)
             if candidate_readback is None:
                 ledger_options = self._task_usage_ledger_options(task_contract, task_usage)
+            elif document_checkpoint is not None:
+                ledger_options = {"model_call_cap": 2, "tool_call_cap": 0}
             else:
                 original_model_calls = candidate_readback["grant"].get("model_calls", 1)
                 ledger_options = {"model_call_cap": original_model_calls,
@@ -1310,6 +1343,44 @@ class AgentRunExecutor:
                             "evidence_summary": [],
                             "resource_access": "none",
                         }
+                elif document_checkpoint is not None:
+                    from cpa_platform.redaction import redact_text
+                    from agent_cloud_integration.task_worker import (
+                        document_checkpoint_is_current, recover_step, restore_document_lead,
+                    )
+                    from .student_task import _validate_submitted_reply
+                    from .task_context import TaskContextStore
+
+                    store = TaskContextStore(self.repository.mysql)
+                    revision = snapshot["task_context_version"] + 1
+                    store.assert_run_binding(session_id, student_id, run_id, revision)
+                    restore_document_lead(document_checkpoint, usage_ledger)
+                    output = recover_step(
+                        request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
+                        student_id=student_id, session_id=session_id, binding=candidate_readback,
+                        release=runtime_release[DOCUMENT_RELEASE],
+                        claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
+                    )
+                    output["reply"] = redact_text(output["reply"], max_len=8000)
+                    source_current = document_checkpoint_is_current(
+                        document_checkpoint, snapshot, student_id=student_id, session_id=session_id,
+                        run_id=run_id, mysql=self.repository.mysql,
+                    )
+                    if not source_current:
+                        output.update(reply="原附件或会话资料已变化，不能发布此前的答复。",
+                                      incomplete=True, stop_reason="resource_read_result_unverified")
+                    else:
+                        try:
+                            _validate_submitted_reply(output["reply"])
+                        except ValueError:
+                            output.update(reply="原答复未通过材料边界核对。",
+                                          incomplete=True, stop_reason="task_answer_validation_failed")
+                    if not output.get("incomplete"):
+                        if not self._claim_and_account_current(run_id, claim_token):
+                            raise AgentRunConflict("worker claim or account auth epoch changed before document staging")
+                        store.assert_run_binding(session_id, student_id, run_id, revision)
+                        student_task_result = {**document_checkpoint["result"], "reply": output["reply"]}
+                        store.stage(session_id, student_id, run_id, student_task_result)
                 elif learning_release is not None:
                     if not task_learning.selected(snapshot, task_contract, capability):
                         raise RuntimeError("candidate_learning_scope_changed")
@@ -1450,7 +1521,8 @@ class AgentRunExecutor:
                     from .student_task import run_step
                     output = run_step(mysql=self.repository.mysql, snapshot=snapshot, run_id=run_id,
                         owner=student_id, session_id=session_id, repository=self.repository,
-                        claim_token=claim_token, invoke=invoke_with_tool_events, packet=packet, board=board)
+                        claim_token=claim_token, invoke=invoke_with_tool_events, packet=packet, board=board,
+                        on_document_prepared=on_document_prepared if DOCUMENT_RELEASE in runtime_release else None)
                     student_task_result = output['student_task']
                 elif capability is not None and capability.execution_pipeline == 'career_exploration_companion_v1':
                     from ..career_exploration_analysis import run_analysis_step
