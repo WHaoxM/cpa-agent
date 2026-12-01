@@ -173,8 +173,6 @@ class InboxRankerExtension:
         mmr_lambda: float = 0.72,
     ) -> list[dict[str, Any]]:
         """Beta-Bernoulli Bandit + MMR diverse Today card ranking with mute filtering and daily Top-N cap."""
-        from .comfort_gate import select_mmr_diverse_top_k
-
         ref_now = now or _utc_now()
         cap = limit or self._default_daily_cap
         items: list[ProactiveInboxItem] = self._schedules.list_inbox(
@@ -214,4 +212,20 @@ class InboxRankerExtension:
             candidates.append((score, dumped))
 
         candidates.sort(key=lambda t: t[0], reverse=True)
-        return select_mmr_diverse_top_k(candidates, k=cap, mmr_lambda=mmr_lambda)
+        selected: list[dict[str, Any]] = []
+        selected_topics: list[str] = []
+        pool = list(candidates)
+        while pool and len(selected) < cap:
+            best_idx = 0
+            best_mmr = float("-inf")
+            for idx, (rel_score, entry) in enumerate(pool):
+                t = str(entry.get("topic_tag") or "general").strip().lower()
+                max_sim = 1.0 if t in selected_topics else 0.0
+                mmr = mmr_lambda * rel_score - (1.0 - mmr_lambda) * max_sim
+                if mmr > best_mmr:
+                    best_mmr = mmr
+                    best_idx = idx
+            _, chosen = pool.pop(best_idx)
+            selected.append(chosen)
+            selected_topics.append(str(chosen.get("topic_tag") or "general").strip().lower())
+        return selected

@@ -2,10 +2,10 @@
 
 > **定位**：定义 CPA-Agent 从“线性 ReAct + 静态硬兜底”升级为“**Task-DAG 并行流式编排 + 双图推理 + AI 时代实证校准 + 舒适型新信息主动分析**”的正式目录变更、核心数据/数学模型与验收口径。
 >
-> **硬红线**：
-> 1. `domains/agent-cloud/kernel/`（L2 微内核）**零改动**，所有编排与门控均作为 L3 可插拔模块落位在 `runtime/`。
-> 2. 跨 `domains/*` 保持**零源码互导**，所有跨语言/跨域模型契约沉淀到 `packages/contracts/*.schema.json`。
-> 3. 安全与事实底线继续保持确定性硬拦截（`owner_key` 隔离、支付防篡改、样本 `<5` 诚实报 `insufficient`、禁止编造简历）；算法只替换“拍脑袋估算、线性串行慢、静态权重排序、无脑推送焦虑”。
+> **硬红线（瘦身原则：Skill + MCP 优先，硬规则仅守系统生死线）**：
+> 1. `domains/agent-cloud/kernel/`（L2 微内核）**零改动**，编排与通用扩展落位在 `runtime/` 或 `packages/python/cpa_orchestration/`。
+> 2. 跨 `domains/*` 保持**零源码互导**，跨语言/跨域契约沉淀到 `packages/contracts/*.schema.json`。
+> 3. **硬代码拦截只保留 4 条系统生死线**：身份隔离（`owner_key`/JWT）、资金与幂等安全、系统密钥防泄露、未授权不强爬私网。其余业务表达（简历润色、模拟面试节奏、温和沟通与反焦虑建议）全部交给 **Skills + MCP 工具 + 真实数据上下文**，绝不用零碎硬规则把 Agent 捆死。
 
 ---
 
