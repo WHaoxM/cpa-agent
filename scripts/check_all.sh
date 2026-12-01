@@ -11,8 +11,8 @@ domains/agent-cloud/.venv/bin/pytest -q domains/agent-cloud/tests
 echo "=== [2/6] domains/intel-pipeline (5-layer AST guard + Bronze->Gold + 5-tool MCP) ==="
 domains/intel-pipeline/.venv/bin/pytest -q domains/intel-pipeline/tests
 
-echo "=== [3/6] domains/cpa-core (P0-P2 6-tool owner-bound private MCP + 6 Skills + calibrator) ==="
-domains/agent-cloud/.venv/bin/pytest -q domains/cpa-core/tests/test_mobile_mcp_p0.py domains/cpa-core/tests/test_personal_calibrator.py
+echo "=== [3/6] domains/cpa-core (P0-P2 6-tool owner-bound private MCP + 6 Skills + calibrator + FSM/verifier) ==="
+domains/agent-cloud/.venv/bin/pytest -q domains/cpa-core/tests/test_mobile_mcp_p0.py domains/cpa-core/tests/test_personal_calibrator.py domains/cpa-core/tests/test_interview_fsm_and_verifier.py
 
 echo "=== [4/6] evals (Suite A OS regression + Suite B 3-domain Career HealthBench + profile boot) ==="
 evals/.venv/bin/pytest -q evals/tests

@@ -109,3 +109,17 @@ test("mock-univ end-to-end callback returns canonical CampusIdentity with scorin
   const jobs = (await jobsRes.json()) as { items: Array<{ event_id: string }> };
   assert.equal(jobs.items.length, 1);
 });
+
+test("Bounded semantic campus notice normalizer extracts SUSE campus, time, and majors without touching auth", async () => {
+  const { normalizeCampusNotice } = await import("../src/semantic/notice-normalizer.js");
+  const res = await normalizeCampusNotice(
+    "suse",
+    "四川轻化工大学 2026 春季软件与人工智能双选会",
+    "时间：2026-03-25 09:30，地点：宜宾校区体育馆，面向计算机、软件工程、自动化专业，支持现场收简历。"
+  );
+  assert.equal(res.campus_location, "宜宾校区");
+  assert.equal(res.event_time, "2026-03-25 09:30");
+  assert.ok(res.target_majors.includes("软件工程"));
+  assert.equal(res.accepts_onsite_resume, true);
+  assert.equal(res.scoring_effect, "none");
+});

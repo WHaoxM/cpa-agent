@@ -210,3 +210,33 @@ test("Idempotent order creation, webhook dedupe, amount guard, entitlement grant
   assert.equal(ent.status, "active");
   assert.ok(ent.features.includes("resume_jd_tailor"));
 });
+
+test("DeletionOutboxQueue retries transient downstream failure until eventually consistent", async () => {
+  const { DeletionOutboxQueue } = await import("../src/auth/outbox.js");
+  let cpaCalls = 0;
+  const outbox = new DeletionOutboxQueue([
+    {
+      targetName: "cpa-core",
+      async onUserDeleted() {
+        cpaCalls += 1;
+        if (cpaCalls === 1) throw new Error("temporary_503");
+        return { ok: true };
+      },
+    },
+    {
+      targetName: "agent-cloud",
+      async onUserDeleted() {
+        return { ok: true };
+      },
+    },
+  ]);
+
+  outbox.enqueue("usr_outbox_1", "suse", 3);
+  const pass1 = await outbox.flushPending();
+  assert.equal(pass1.completed, 1);
+  assert.equal(pass1.pending, 1);
+
+  const pass2 = await outbox.flushPending();
+  assert.equal(pass2.completed, 2);
+  assert.equal(pass2.pending, 0);
+});
