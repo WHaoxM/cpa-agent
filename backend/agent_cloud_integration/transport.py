@@ -144,7 +144,10 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                         raise ValueError("multiple bound contexts")
                     is_task = isinstance(source, task_step_budget.ModelCall)
                     if is_task:
-                        source.bind_messages(payload.pop(task_step_budget.MESSAGES_FIELD, None))
+                        source.bind_messages(
+                            payload.pop(task_step_budget.MESSAGES_FIELD, None),
+                            payload.pop(task_step_budget.HISTORY_FIELD, None),
+                        )
                         if (path.endswith("/stream") or set(payload) - {"message", "idempotency_key"}
                                 or payload.get("idempotency_key") != "cpa-task-" + source.grant["phase"]
                                 or runtime.store.list_turns(actor, turn_thread)):
@@ -198,7 +201,8 @@ class LearningCloudClient:
     """Construct new host-owned headers; browser headers are never forwarded."""
 
     def __init__(self, origin: str, token: str, scope: RequestScope, *,
-                 auth_epoch: int, attachment_id: str | None = None, report_uri: str | None = None):
+                 auth_epoch: int, attachment_id: str | None = None, report_uri: str | None = None,
+                 ask_continuity: bool = False):
         _require_token(token)
         loopback_port(origin)
         if (scope.principal.source != "account" or scope.principal_id != scope.student_id
@@ -211,6 +215,7 @@ class LearningCloudClient:
         self.headers = {"Authorization": "Bearer " + token, "X-CPA-Student-Id": scope.student_id}
         self.attachment_id = attachment_id
         self.report_uri = report_uri
+        self.ask_continuity = ask_continuity
 
     def ask(self, *, thread_id: str | None, message: str, idempotency_key: str,
             document_page: str | None = None, report_source: dict | None = None) -> tuple[str, dict]:
@@ -266,7 +271,7 @@ class LearningCloudClient:
             raise CloudPilotUnavailable("候选会话归属未通过核验")
         return thread_id
 
-    def execute_task(self, *, message, grant, bind_dispatch, document_messages=None):
+    def execute_task(self, *, message, grant, bind_dispatch, document_messages=None, history_messages=None):
         """Bind once before POST; if the response is lost, GET only that result."""
         import httpx
 
@@ -287,6 +292,7 @@ class LearningCloudClient:
                     "message": message, "idempotency_key": "cpa-task-" + grant["phase"],
                     task_step_budget.BODY_FIELD: grant,
                     **({task_step_budget.MESSAGES_FIELD: document_messages} if document_messages is not None else {}),
+                    **({task_step_budget.HISTORY_FIELD: history_messages} if history_messages is not None else {}),
                 }), binding)
                 return payload, receipt, False
             except (httpx.HTTPError, ValueError):

@@ -21,7 +21,10 @@ from .transport import (
 def client_for_selected_turn(*, scope, message, content_parts, interaction_mode, plan_mode,
                              confirmed_constraints, attachment_ids, voice_turn_id, use_memory):
     """Do not divert unrelated turns or accept client-controlled pilot settings."""
-    owner = os.environ.get("CPA_AGENT_CLOUD_LEARNING_STUDENT")
+    plain = bool(os.environ.get("CPA_AGENT_CLOUD_ASK_CONTINUITY") == "true"
+                 and not attachment_ids and isinstance(content_parts, list)
+                 and len(content_parts) == 1 and content_parts[0] == {"type": "text", "text": message})
+    owner = os.environ.get("CPA_AGENT_CLOUD_ASK_STUDENT" if plain else "CPA_AGENT_CLOUD_LEARNING_STUDENT")
     if not owner or scope.student_id != owner or scope.principal.source != "account":
         return None
     if (interaction_mode != "ask" or plan_mode or confirmed_constraints
@@ -31,7 +34,9 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
         return None
     report_only = os.environ.get("CPA_AGENT_CLOUD_REPORT_ONLY") == "true"
     selected_attachment = selected_report = None
-    if attachment_ids:
+    if plain:
+        pass  # Only supplies a model seam; the host still chooses the final Ask path.
+    elif attachment_ids:
         if (report_only or os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") != "true"
                 or not isinstance(attachment_ids, list) or len(attachment_ids) != 1
                 or not isinstance(attachment_ids[0], str)
@@ -59,7 +64,8 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
         return LearningCloudClient(os.environ.get("CPA_AGENT_CLOUD_LEARNING_ORIGIN", ""),
                                    os.environ.get("CPA_AGENT_CLOUD_LEARNING_TOKEN", ""), scope,
                                    auth_epoch=current_user.row.get("auth_epoch"),
-                                   attachment_id=selected_attachment, report_uri=selected_report)
+                                   attachment_id=selected_attachment, report_uri=selected_report,
+                                   ask_continuity=plain)
     except (ValueError, PermissionError) as error:
         raise CloudPilotUnavailable("候选服务尚未完成本地配置") from error
 

@@ -637,6 +637,13 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 - **真实回放**：原 Vue `2212a11`「自动处理」使用输入框上传新合成 TXT，然后只按一次发送，要求读出复盘代号并区分材料写明和未写明的内容。基线 `c2430aa7` 的 `run_1df44122d78747fe9d1f3f321fcbb83f` 得到 `SEA-JADE-84`；试点 `run_a1a80017d3f34df18cf3b388eb50dc13` 得到只在另一合成文件中出现的 `AMBER-QUAY-92`，重新打开原会话仍显示该答复。真实 Qwen 的宿主 Lead 与候选 `trn_6b53151d41884f1a` 分别用 998 与 1,379 token，MySQL 共结算 2,377；同一原生线程只有一次模型回合。MySQL 仍记录同 owner 文件和挂载、原读取开始/完成、一次步骤尝试、`student_submitted_unverified` 和完整读到文末，无保存成果；候选源文代号只见于 SQLite 回合的答复字段，未写进原生用户提问或候选文件库。冻结的 257 条路由逐条一致。实际长文、其他格式、材料续读/修复、跨 worker 带资料恢复未验收；browser-use CLI 未通过 daemon 检查，页面证据由 Playwright MCP 得到。默认 Agent 不切换。
 - **回收与发布**：已停止隔离进程，回收两套合成账号/会话/任务、文件及挂载索引、检查点、Redis 记录及专属候选 SQLite。宿主与候选须使用同版私有协议；若将来更换运行进程，先完成旧发布下的在途计划，不能声称已持久化的旧计划会自动切换。不部署、不推送。
 
+**切片 J：原「直接回答」的短会话接续，只替换最终无工具模型调用。**
+
+- **原路径实证**：从 `2769b96d`、原 Vue `2212a11` 登录合成学生，切换「直接回答」并约定只在会话出现的代号，重开同一会话后提问，原问答能复述。实际 `session_267bf5a90e56` 在隔离 MySQL 留四条消息；无本人可选资料的对照运行走 `ask_supplemental_read / selection_unavailable`，模型阶段为 `langgraph`。不能因本次工具调用数是 0，就撤掉原工具能力或把这条分支算作迁出。
+- **宿主接线**：Flask 同时配置 `CPA_AGENT_CLOUD_ASK_CONTINUITY=true` 与 `CPA_AGENT_CLOUD_ASK_STUDENT`；专用候选仍以 `CPA_AGENT_CLOUD_TASK_ONLY=true` 启动，两端同版、共用私有回环 origin/token，不给候选 CPA 数据库凭据。仍由原 Flask 账号世代、Redis 租约和 MySQL 会话负责。原证据选择和工具/技能路由先跑，只有无工具、无资料/记忆投影、未截断的 Ask 才把原组装的系统/用户/助手消息脱敏后交给候选。复用锁定版原生 `on_before_model`/真实模型用量及宿主回执，不导入旧会话、不让候选保存长期记忆。投影最多 32 KiB，不额外裁剪；超界留旧链。先扣本轮已核验的模型实际用量和次数，再授权一次模型调用和至多 1,800 输出 token。候选提交后不换旧模型重发。用户可见的 `supervisor`、原摘要/状态、消息、SSE 和幂等合同不改，以用量阶段及原生事件识别委托。没有修改任一 CPA 业务域。
+- **实际候选回放**：同一试点学生先在原「技能提升」页面标记一章合成课程，作为真实目录前提，不在问答里引用它。然后从原「直接回答」约定文字游戏的名字，重开会话并只问「蓝色圆形的名字是什么」，第二条不带答案；候选返回 `CLOUD-NOVEL-73`，再次进入原会话仍可见。旧证据选择在两轮分别消耗 608、599 token，候选 `trn_04650a4209384000`、`trn_a496c5b54d764a3d` 分别实耗 1,573、1,609，均由 Qwen 实报并进入原用量表述。同一会话再用已登录浏览器向原 SSE 接口发同类问题，原事件 `turn_start → progress → reply_delta → turn_done` 后同键切 JSON，返回 `Idempotency-Replayed: true`、同一事件序列及答复。候选只新增一个 `trn_b3fe81896e6b43bd`（1,648 token），MySQL 只新增一对消息和一条 completed 准入账目；另一学生读原历史返回 403，无正文。
+- **保留与回收**：SQLite 三个线程各一轮，没有原生工具调用或记忆；最终答复继续存在原 MySQL/Redis，未形成业务成果。冻结 257 条 Flask 路由及摘要逐条一致。长历史检索和摘要压力、真实工具、附件、证据消费、重新执行/输出修复及异常授权变化均未在此切片验收，不能替换默认 Ask 或退役旧运行时。Playwright MCP 验收通过；独立 browser-use CLI 仍没有可用 daemon，未接管个人浏览器。已停本轮 Flask/Vite/候选，清理两账号、两会话十四条消息、一条准入账目、一份合成课程及进度、Redis 会话与候选专属 SQLite。
+
 **切片 C：带附件 Ask 的共存实证（`446dd3e4`）**。在旧路径和候选同启的隔离环境中，给配置中的学生用原 Vue `2212a11` 学习页记录新合成章节，从原 AI 助手显式引用 `career://me/learning-progress`，再用原文件输入上传一份合成 TXT。实际 `POST /api/agent/files` 返回 owner/session 下的 `ready`；文件事件重读连续返回 `queued → ingesting → ready`。同一次 Ask 请求同时带原学习引用、`attachment_ids` 和 document part；原 `supervisor` 用真实 Qwen 给出只存在于文件中的第二行「雪松档案-LK42-e22f53183」，刷新仍显示同一答复。此处是完整短 TXT 的内联，不是工具分页或异步 OCR 验收。
 
 - **原有权威**：MySQL 中 `file_33f9ff6c7c884071a20077fce0ea9ba9` 的原字节 SHA-256 为 `57549b6f43e4b1b4566ef6721a77342030786a6841849f2bdd2b9ec4960703ad`；文件、chunk/excerpt/full_text、`session_resource` 挂载及 `session_6adf270eb3ba` 的两条消息均与同一账号对应。另一合成账号读文件、事件、会话均 403。候选正常监听，但没有原生 thread/turn/事件写入，也没有 Redis 原生回合绑定，证明这个同时带学习引用的请求未被候选接走。257 条路由逐条相同；合成账号、文件字节/侧车文件/挂载文件、测试记录和 Redis 会话已回收。
@@ -673,7 +680,7 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
-| 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；已切的只是上述显式引用，默认 Ask、历史预算和回退仍依赖旧运行时。 |
+| 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；除上述显式引用外，试点已接通短会话纯文本 Ask 的无工具最终调用及同键重放。证据/工具路径、长历史检索、上下文预算与回退仍依赖旧运行时。 |
 | 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证启动前/运行中暂停与恢复、显式保存、单个无资料步骤及回执丢失/认领过期后的只读接管、单份短 TXT 的带预算答复；其他带资料任务、工具多步骤、带资料 worker 接管及完整 followup 仍未等效。不换队列、不导入 SQLite。 |
 | 媒体、语音、报告/规划/职业探索 | 原媒体仍负责上传、解析、挂载和回访；只有上述隔离候选可消费单份有界 TXT。超预算文本的连续授权读取、语音、OCR、完整媒体生命周期和报告/规划/职业探索仍依赖原服务；没有逐项同等替换，不能删除原模块。 |
 

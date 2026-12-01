@@ -328,6 +328,7 @@ def _run_supervisor(
     use_memory=None,
     prepared_turn=None,
     defer_context_update=False,
+    ask_model_call=None,
 ):
     from ..services.agent_runtime import get_supervisor_service
 
@@ -364,6 +365,7 @@ def _run_supervisor(
         voice_turn_id=voice_turn_id,
         use_memory=use_memory,
         prepared_turn=prepared_turn,
+        **({"ask_model_call": ask_model_call} if ask_model_call is not None else {}),
     )
 
     imode = result.get("interaction_mode") or "ask"
@@ -615,9 +617,17 @@ def _run_recorded_supervisor_turn(
                                                    prepared=prepared)
             if report_source is None:
                 candidate = None  # Original reader keeps the full shape; no candidate call was made.
+        ask_model = None
         if candidate is not None:
+            from agent_cloud_integration.flask_ask import candidate_account_authority
+
+            if candidate.ask_continuity:
+                from agent_cloud_integration.ask_continuity import AskModelCall
+
+                ask_model = AskModelCall(candidate, lease=turn_lease)
+        if candidate is not None and ask_model is None:
             from agent_cloud_integration.flask_ask import (
-                candidate_account_authority, run_learning_turn, run_resume_report_turn, run_text_attachment_turn,
+                run_learning_turn, run_resume_report_turn, run_text_attachment_turn,
             )
 
             state = session_mgr.get_session(session_id)
@@ -648,6 +658,7 @@ def _run_recorded_supervisor_turn(
                 use_memory=use_memory,
                 prepared_turn=prepared,
                 defer_context_update=require_authoritative_session,
+                ask_model_call=ask_model,
             )
         # If a Redis watchdog lost ownership during an LLM/tool call, never
         # settle an assistant message under a lease another worker may hold.
@@ -658,6 +669,9 @@ def _run_recorded_supervisor_turn(
             orch = data_dict.get("orchestration") or {}
             orch["mount_errors"] = prepared["mount_errors"]
             data_dict["orchestration"] = orch
+        if ask_model is not None:
+            candidate = candidate if ask_model.used else None
+
         publication = candidate_account_authority(candidate, settle=True) if candidate is not None else nullcontext()
         with publication:
             if candidate is not None and turn_lease is not None:

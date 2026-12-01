@@ -10,6 +10,7 @@ from contextlib import aclosing
 APP_ID = "cpa_bounded_task_step"
 BODY_FIELD = "cpa_task_step_budget"
 MESSAGES_FIELD = "cpa_task_document_messages"
+HISTORY_FIELD = "cpa_ask_history_messages"
 RECEIPT_HEADER = "x-cpa-task-step-receipt"
 RECEIPT_KIND = "cpa_task_step_budget_receipt"
 ACTIVE = ContextVar("cpa_task_step_budget", default=None)
@@ -37,29 +38,40 @@ def validate_binding(binding, *, phase):
 def validate_grant(value):
     caps = {"input": 1_000_000, "output": 2048, "total": 3_000_000}
     keys = {*caps, "phase", "model", "tokenizer"}
-    if (not isinstance(value, dict) or set(value) not in (keys, keys | {"document_sha256"})
+    digests = ("document_sha256", "history_sha256")
+    if (not isinstance(value, dict) or set(value) not in (keys, *(keys | {d} for d in digests))
             or any(type(value[k]) is not int or not 1 <= value[k] <= cap for k, cap in caps.items())
             or not isinstance(value["phase"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["phase"])
             or not isinstance(value["model"], str) or not re.fullmatch(r"[\w./:-]{1,128}", value["model"], re.ASCII)
             or value["tokenizer"] not in ("utf8_bytes_conservative", "tiktoken")):
         raise ValueError("invalid task model grant")
-    if "document_sha256" in value and (not isinstance(value["document_sha256"], str)
-                                      or not re.fullmatch(r"[0-9a-f]{64}", value["document_sha256"])):
-        raise ValueError("invalid task document digest")
+    for field in digests:
+        if field in value and (not isinstance(value[field], str)
+                               or not re.fullmatch(r"[0-9a-f]{64}", value[field])):
+            raise ValueError("invalid host message digest")
     return value
 
 
-def document_digest(messages):
-    if (not isinstance(messages, list) or not 3 <= len(messages) <= 259
+def _message_digest(messages, *, min_count, max_count, roles):
+    if (not isinstance(messages, list) or not min_count <= len(messages) <= max_count
             or any(not isinstance(row, dict) or set(row) != {"role", "content"}
-                   or row["role"] != ("system" if i == 0 else "user")
+                   or row["role"] not in (("system",) if i == 0 else roles)
                    or not isinstance(row["content"], str) or not row["content"]
-                   for i, row in enumerate(messages))):
-        raise ValueError("invalid host document messages")
+                   for i, row in enumerate(messages))
+            or messages[-1]["role"] != "user"):
+        raise ValueError("invalid host model messages")
     raw = json.dumps(messages, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if len(raw) > 32_768:
-        raise ValueError("host document messages exceed bound")
+        raise ValueError("host model messages exceed bound")
     return sha256(raw).hexdigest()
+
+
+def document_digest(messages):
+    return _message_digest(messages, min_count=3, max_count=259, roles=("user",))
+
+
+def history_digest(messages):
+    return _message_digest(messages, min_count=2, max_count=18, roles=("user", "assistant"))
 
 
 class ModelCall:
@@ -72,13 +84,15 @@ class ModelCall:
         self.stop = None
         self.messages = None
 
-    def bind_messages(self, messages):
-        expected = self.grant.get("document_sha256")
-        if messages is None and expected is None:
+    def bind_messages(self, document, history):
+        if document is None and history is None and not ({"document_sha256", "history_sha256"} & self.grant.keys()):
             return
-        if not expected or document_digest(messages) != expected:
-            raise ValueError("task document messages do not match grant")
-        self.messages = messages
+        if history is None and "document_sha256" in self.grant and document_digest(document) == self.grant["document_sha256"]:
+            self.messages = document
+        elif document is None and "history_sha256" in self.grant and history_digest(history) == self.grant["history_sha256"]:
+            self.messages = history
+        else:
+            raise ValueError("host messages do not match grant")
 
     def receipt(self):
         return {
@@ -200,10 +214,10 @@ class BudgetedTaskModelProvider:
             call.refuse("task_model_result_incomplete")
 
 
-class BoundDocumentPrompt:
+class BoundHostPrompt:
     """Use the existing host-assembled roles through the native model hook."""
 
-    name = "cpa_bound_document_prompt"
+    name = "cpa_bound_host_prompt"
 
     def setup(self, registrar):
         async def before_model(ctx, next_handler):
@@ -230,7 +244,7 @@ def create_runtime(data_dir):
     )
     model = BudgetedTaskModelProvider(OpenAICompatibleProvider(ModelConfig.from_env(), max_retries=0))
     runtime = AgentCloudRuntime.create(
-        data_dir=data_dir, model=model, profiles=[profile], plugins=[BoundDocumentPrompt()],
+        data_dir=data_dir, model=model, profiles=[profile], plugins=[BoundHostPrompt()],
         enable_model_retry=False,
         use_llm_compaction=False, enable_background_reflection=False, enable_scheduler=False,
     )

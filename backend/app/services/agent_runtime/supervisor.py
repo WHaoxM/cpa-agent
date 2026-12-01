@@ -36,6 +36,7 @@ class SupervisorService:
         use_memory: Optional[bool] = None,
         prepared_turn: Optional[Dict[str, Any]] = None,
         session_lock: Optional[threading.Lock] = None,
+        ask_model_call=None,
     ) -> Dict[str, Any]:
         return self._runtime.chat(
             message,
@@ -53,6 +54,7 @@ class SupervisorService:
             use_memory=use_memory,
             prepared_turn=prepared_turn,
             session_lock=session_lock,
+            **({"ask_model_call": ask_model_call} if ask_model_call is not None else {}),
         )
 
 

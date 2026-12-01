@@ -178,7 +178,8 @@ def _client(request_binding, student_id, session_id):
     )
 
 
-def _settle_receipt(native, receipt, recovered, grant, release, claim_is_current, *, takeover=False):
+def _settle_receipt(native, receipt, recovered, grant, release, claim_is_current, *,
+                    takeover=False, model_stage="agent_cloud_task_step"):
     from app.services.agent_runtime.budget import (
         ContextWindowStatus, current_usage_ledger, record_model_call, require_turn_token_capacity,
     )
@@ -221,7 +222,7 @@ def _settle_receipt(native, receipt, recovered, grant, release, claim_is_current
         observed = None
     finish = receipt.get("finish")
     record_model_call(
-        provider=release["provider"], model=release["model"], stage="agent_cloud_task_step",
+        provider=release["provider"], model=release["model"], stage=model_stage,
         usage=observed, preflight=ContextWindowStatus(
             release["provider"], release["model"], release["window"], inp, estimate, inp - estimate,
             out, True, "shared_text_estimate", "native_bound_estimate"),

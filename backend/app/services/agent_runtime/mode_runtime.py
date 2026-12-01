@@ -736,6 +736,8 @@ def _ask_answer_or_repair(
     text = (raw or "").strip()
     if "<<<THINKING>>>" not in text.upper() and not content_error:
         return [], text
+    if llm is None:
+        return [], ""  # The delegated single-call budget does not permit a repair call.
 
     retry_messages = [dict(item) for item in messages]
     if retry_messages and retry_messages[0].get("role") == "system":
@@ -971,6 +973,7 @@ class ModeRuntime:
         use_memory: Optional[bool] = None,
         prepared_turn: Optional[Dict[str, Any]] = None,
         session_lock: Optional[threading.Lock] = None,
+        ask_model_call=None,
     ) -> Dict[str, Any]:
         start = time.time()
         ctx = session_context if isinstance(session_context, dict) else {}
@@ -1296,6 +1299,7 @@ class ModeRuntime:
                 evidence_pack=evidence_pack,
                 ask_context=ctx,
                 session_attachment_ids=session_attachment_ids,
+                model_call=ask_model_call,
             )
             result["ask_evidence_continuation"] = result_cursor
             try:
@@ -1465,6 +1469,7 @@ class ModeRuntime:
         assembled_context: Optional[AssembledContext] = None,
         evidence_pack: Optional[Dict[str, Any]] = None,
         ask_context: Optional[Dict[str, Any]] = None,
+        model_call=None,
     ) -> Dict[str, Any]:
         attachment_lookup = bool(session_attachment_ids)
         evidence_coverage = (
@@ -1982,6 +1987,7 @@ class ModeRuntime:
         incomplete = False
         stop_reason = None
         ask_skill_ids = _ask_skill_ids(message)
+        delegated_reply = None
         llm_messages = [{"role": "system", "content": system}]
         if assembled_context:
             llm_messages.extend(assembled_context.messages)
@@ -2060,7 +2066,11 @@ class ModeRuntime:
             incomplete = bool(fallback.get("incomplete"))
             stop_reason = fallback.get("stop_reason")
         else:
-            raw = llm.chat(
+            if (model_call is not None and assembled_context is not None and not assembled_context.truncated_slots
+                    and not (turn_file_ids or mount_errors or memory_mount or assembled_context.attachment_context
+                             or assembled_context.evidence_context or (evidence_pack or {}).get("items"))):
+                delegated_reply = model_call(messages=llm_messages, max_tokens=1800)
+            raw = delegated_reply if delegated_reply is not None else llm.chat(
                 messages=llm_messages,
                 temperature=0.5,
                 max_tokens=1800,
@@ -2091,7 +2101,7 @@ class ModeRuntime:
                 incomplete=True,
             )
         steps, reply = _ask_answer_or_repair(
-            llm,
+            llm if delegated_reply is None else None,
             raw,
             llm_messages,
             temperature=0.4,
@@ -2104,7 +2114,7 @@ class ModeRuntime:
                 "这轮没有生成可安全展示的正式答案，请重试。"
                 "如问题涉及个人资料，可把范围缩小到技能、项目或画像中的一项。"
             )
-        if supplemental_read:
+        if supplemental_read or delegated_reply is not None:
             # Only actual tool settlements are shown as execution progress.
             steps = []
         else:
