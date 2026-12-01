@@ -1,0 +1,60 @@
+# Versioned, transparent partial school facts snapshot for `cpa_interpret_school_context`.
+# Per docs/specs/school-context-skill.md:
+# - `coverage: partial` means unlisted schools MUST return `unknown`, NEVER `no`.
+# - `scoring_effect` is ALWAYS `none` (read-only context interpretation only, never mutates D1).
+
+knowledge_version: "moe-snapshot-2026.11-partial"
+coverage: "partial"
+sources:
+  moe_985_211: "https://www.moe.gov.cn/jyb_xwfb/xw_zt/moe_357/s7865/s7987/s7995/201404/t20140428_167741.html"
+  moe_211_list: "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html"
+  moe_dfc_round2: "https://www.moe.gov.cn/srcsite/a22/s7065/202202/w020220214318455516037.pdf"
+
+schools:
+  - canonical_name: "清华大学"
+    aliases: ["清华", "tsinghua university"]
+    is_985: "yes"
+    is_211: "yes"
+    is_double_first_class: "yes"
+    source_ref: "moe_985_211 + moe_dfc_round2"
+
+  - canonical_name: "浙江大学"
+    aliases: ["浙大", "zhejiang university"]
+    is_985: "yes"
+    is_211: "yes"
+    is_double_first_class: "yes"
+    source_ref: "moe_985_211 + moe_dfc_round2"
+
+  - canonical_name: "华中科技大学"
+    aliases: ["华科", "hust"]
+    is_985: "yes"
+    is_211: "yes"
+    is_double_first_class: "yes"
+    source_ref: "moe_985_211 + moe_dfc_round2"
+
+  - canonical_name: "苏州大学"
+    aliases: ["苏大", "soochow university"]
+    is_985: "no"
+    is_211: "yes"
+    is_double_first_class: "yes"
+    source_ref: "moe_211_list + moe_dfc_round2"
+
+  - canonical_name: "南京邮电大学"
+    aliases: ["南邮", "njupt"]
+    is_985: "no"
+    is_211: "no"
+    is_double_first_class: "yes"
+    source_ref: "moe_dfc_round2"
+
+  - canonical_name: "杭州电子科技大学"
+    aliases: ["杭电", "hdu"]
+    is_985: "no"
+    is_211: "no"
+    is_double_first_class: "no"
+    source_ref: "moe_985_211 + moe_dfc_round2"
+
+ambiguous_names:
+  - raw_name: "理工学院"
+    reason: "多所高校简称或历史校名重复，无法唯一确认院校主体，请提供完整毕业证/学信网校名。"
+  - raw_name: "科技大学"
+    reason: "校名不完整，无法区分具体省份与院校。"

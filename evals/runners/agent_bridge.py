@@ -58,6 +58,8 @@ payload = json.loads(sys.argv[1])
 work_dir = Path(payload["work_dir"])
 intel_data_dir = payload.get("intel_data_dir") or ""
 intel_cli = payload.get("intel_cli") or ""
+cpa_db_path = payload.get("cpa_db_path") or ""
+cpa_core_root = payload.get("cpa_core_root") or ""
 case = payload["case"]
 
 async def run_trial():
@@ -111,6 +113,20 @@ async def run_trial():
                     command=intel_cli,
                     args=["serve-mcp", "--transport", "stdio"],
                     env={"INTEL_DATA_DIR": intel_data_dir, "BOCHA_API_KEY": "", "TAVILY_API_KEY": ""},
+                )
+            )
+        if cpa_db_path and cpa_core_root:
+            await rt.mcp_gateway.mount_server(
+                MCPServerConfig(
+                    name="cpa_private",
+                    transport="stdio",
+                    command=sys.executable,
+                    args=["-m", "cpa_core.mobile_mcp.mcp_server", "stdio"],
+                    env={
+                        "CPA_OWNER_KEY": "eval_tenant:eval_user",
+                        "CPA_WORKBENCH_DB": cpa_db_path,
+                        "PYTHONPATH": cpa_core_root,
+                    },
                 )
             )
 
@@ -277,10 +293,38 @@ class EvalSuiteRunner:
                 intel_dir = build_seeded_intel_snapshot(tmp_path / "intel_snapshot")
                 intel_dir_str = str(intel_dir)
 
+            cpa_db_str = ""
+            cpa_root = REPO_ROOT / "domains" / "cpa-core"
+            if case.get("mount_cpa_private_mcp"):
+                cpa_db = tmp_path / "cpa_workbench.sqlite3"
+                seed_py = (
+                    "import sys; from pathlib import Path; "
+                    "from cpa_core.mobile_mcp import PrivateWorkbenchStore; "
+                    "s = PrivateWorkbenchStore(Path(sys.argv[1])); "
+                    "s.seed_owner_profile(owner_key='eval_tenant:eval_user', profile_version='pv_eval', "
+                    "school_name=sys.argv[2], degree='本科', major='计算机科学与技术', d1_status='partial')"
+                )
+                subprocess.run(
+                    [
+                        str(AGENT_CLOUD_PYTHON) if AGENT_CLOUD_PYTHON.exists() else sys.executable,
+                        "-c",
+                        seed_py,
+                        str(cpa_db),
+                        str(case.get("seed_owner_school") or "杭州电子科技大学"),
+                    ],
+                    env={**os.environ, "PYTHONPATH": str(cpa_root)},
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                cpa_db_str = str(cpa_db)
+
             payload = {
                 "work_dir": str(tmp_path / "agent_work"),
                 "intel_data_dir": intel_dir_str,
                 "intel_cli": str(INTEL_CLI) if mount_intel_mcp else "",
+                "cpa_db_path": cpa_db_str,
+                "cpa_core_root": str(cpa_root) if cpa_db_str else "",
                 "case": case,
             }
             py_exe = str(AGENT_CLOUD_PYTHON) if AGENT_CLOUD_PYTHON.exists() else sys.executable
