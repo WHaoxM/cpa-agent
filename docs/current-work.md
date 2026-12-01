@@ -1,6 +1,6 @@
 # 当前工作入口（2026-10-23）
 
-**`feat/agent-cloud-os` 当前任务**：从[后端分域重构执行计划](architecture/backend-domain-refactor-plan.md)接续。M7 学习成长域迁移保留，Goal 已由用户清除，前述未验收范围不改。M8 是宿主接线与运行时评估，不归入任何 CPA 业务域。原「直接回答」试点已验短会话无工具答复与 SSE/JSON 同键重放，并从有界长会话中通过原生搜索和回读找回原消息；会话归属、权限、历史及用量仍由宿主管理。空目录触发的补充读取、超界历史及其他证据/工具组合尚未迁出。原「自动处理」已验无资料或单短 TXT 的一次模型答复，无资料回执可由新 worker 只读找回，不重发模型。带资料 worker 接管、用量缺失、多步骤任务、混合引用、超预算长文、语音和 OCR 未等效，默认 Agent 不切换；独立 browser-use CLI 未验收。本分支仅以该计划记录交付和隔离验收状态，下列旧任务状态不作为运行基线。
+**`feat/agent-cloud-os` 当前任务**：从[后端分域重构执行计划](architecture/backend-domain-refactor-plan.md)接续。M7 学习成长域迁移保留，Goal 已由用户清除，前述未验收范围不改。M8 是宿主接线与运行时评估，不归入任何 CPA 业务域。原「直接回答」试点已验短答、SSE/JSON 同键重放、限定长度的历史回查，以及从「带这份报告去讨论」逐页回读目录与单章；报告、会话、权限及实际用量仍按原宿主边界核对。原「自动处理」已验无资料或单短 TXT 的一次模型答复，无资料回执可由新 worker 只读找回，不重发模型。带资料 worker 接管、多步骤任务、混合引用、长文、语音和 OCR 等未等效，默认 Agent 不切换；独立 browser-use CLI 未验收。本分支仅以该计划记录交付和隔离验收状态，下列旧任务状态不作为运行基线。
 
 2026-10-24 **生产 Agent runtime 已切到 `a9376fa18937876890ee8d9f27330f2ae9c91d58`，联网搜索失败关闭补丁仍仅在隔离候选树**：CPA API/worker 已按批准切换到受保护 `source-a9376fa`；API 仅监听 `127.0.0.1:5001`，本机 health、安全 CORS、Secure Cookie 与 worker 空闲/队列检查通过；Beat 保持旧 `source-5bfcf76`，未触碰。没有 Alembic 迁移，启动时五项既有表均已存在。另一个隔离分支对明确当前外部信息请求增加 provider 状态、真实工具结算与来源校验，并防止无来源时回退到模型记忆；其离线测试 `22 passed`，其中含 FakeLLM 对真实 ToolNode/ToolMessage 回注边界的测试；未联网验证，尚未提交/推送/部署。provider 凭据与当前公网可达性未在本轮确认。细节见 [Agent 业务资源 owner](guides/agent-business-resources.md) 的 2026-10-24 搜索边界段。
 

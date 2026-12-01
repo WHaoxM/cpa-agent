@@ -81,7 +81,8 @@ def install_tool(registry):
 
     async def read(ctx, arguments):
         binding = SOURCE.get()
-        if arguments or binding is None or (ctx.actor.owner_key, ctx.thread_id) != binding[:2]:
+        if (arguments or binding is None or "section" in binding[2]
+                or (ctx.actor.owner_key, ctx.thread_id) != binding[:2]):
             return ToolExecutionResult(
                 call_id="", tool_name=TOOL, ok=False, error="没有本轮已授权的报告",
                 model_view='{"status":"unavailable"}', ui_view={"status": "unavailable"},

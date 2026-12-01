@@ -60,6 +60,7 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
     from contracts import ActorScope, ExplicitContext, PermissionMode, TurnBudget, TurnRequest
     from starlette.requests import ClientDisconnect, Request
     from starlette.responses import JSONResponse
+    from . import report_section
 
     _require_token(token)
     expected = ("Bearer " + token).encode("ascii")
@@ -69,6 +70,8 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                                  text_attachment.validate_text, text_attachment.PAGE),
         resume_report.APP_ID: (enable_resume_reports, resume_report.BODY_FIELD,
                                resume_report.validate, resume_report.SOURCE),
+        report_section.APP_ID: (enable_resume_reports, resume_report.BODY_FIELD,
+                                report_section.validate, resume_report.SOURCE),
         task_step_budget.APP_ID: (enable_task_steps, task_step_budget.BODY_FIELD,
                                   task_step_budget.ModelCall, task_step_budget.ACTIVE),
     }
@@ -143,6 +146,13 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                     if any(spec[1] in payload for spec in bound_profiles.values()):
                         raise ValueError("multiple bound contexts")
                     is_task = isinstance(source, task_step_budget.ModelCall)
+                    is_section = thread.app_id == report_section.APP_ID
+                    if is_section:
+                        payload["budget"] = {
+                            "max_steps": report_section.MAX_STEPS,
+                            "max_tool_calls": report_section.MAX_ROWS // report_section.PAGE_SIZE,
+                            "max_subagent_depth": 0,
+                        }
                     if is_task:
                         from .ask_history import BODY_FIELD as LOOKUP_FIELD
 
@@ -183,7 +193,10 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                     body_received = True
                     return {"type": "http.request", "body": native_body, "more_body": False}
 
-                binding = context.set((actor.owner_key, turn_thread, source))
+                binding_value = (actor.owner_key, turn_thread, source)
+                if is_section:
+                    binding_value += ([],)
+                binding = context.set(binding_value)
 
                 try:
                     if is_task:
@@ -226,6 +239,7 @@ class LearningCloudClient:
     def ask(self, *, thread_id: str | None, message: str, idempotency_key: str,
             document_page: str | None = None, report_source: dict | None = None) -> tuple[str, dict]:
         import httpx
+        from . import report_section
 
         if thread_id is not None and not _THREAD.fullmatch(thread_id):
             raise CloudPilotUnavailable("候选会话绑定无效")
@@ -238,7 +252,8 @@ class LearningCloudClient:
         if document_page:
             app_id, title = text_attachment.APP_ID, "会话附件"
         elif report_source:
-            app_id, title = resume_report.APP_ID, "简历诊断报告"
+            app_id = report_section.APP_ID if "section" in report_source else resume_report.APP_ID
+            title = "简历诊断报告"
         try:
             with httpx.Client(base_url=self.origin, headers=self.headers, trust_env=False,
                               follow_redirects=False, timeout=httpx.Timeout(95, connect=3)) as http:
@@ -253,7 +268,8 @@ class LearningCloudClient:
                 if document_page is not None:
                     turn_body[text_attachment.BODY_FIELD] = text_attachment.validate_text(document_page)
                 if report_source is not None:
-                    turn_body[resume_report.BODY_FIELD] = resume_report.validate(report_source)
+                    validate = report_section.validate if app_id == report_section.APP_ID else resume_report.validate
+                    turn_body[resume_report.BODY_FIELD] = validate(report_source)
                 response = http.post(f"/v1/threads/{thread_id}/turns", json=turn_body)
                 response.raise_for_status()
                 payload = response.json()

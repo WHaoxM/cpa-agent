@@ -10,7 +10,7 @@ import json
 from cpa_core.career_resources.learning_records import LEARNING_PROGRESS_URI, read_learning_progress
 
 from .transport import APP_ID as _PROFILE, TOOL as _TOOL_NAME
-from . import resume_report, text_attachment
+from . import report_section, resume_report, text_attachment
 
 
 def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir, enable_text_attachments=False,
@@ -46,9 +46,18 @@ def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir, enable_
                 "只读取这个工具，缺少章节不要补写，不判断简历事实、能力或岗位适配度。"
             ),
         ))
+        profiles.append(AgentProfile(
+            app_id=report_section.APP_ID, default_permission_mode=PermissionMode.READONLY,
+            system_prompt=(
+                "本轮只回读已绑定的原报告章节。必须调用 career_resume_report_section 从 offset=0 读取，"
+                "按 next_offset 依次读完每页。目录只是目录，所列条目不是对学生能力的核验，也不要补写缺失章节。"
+                "不调用任何其他工具。"
+            ),
+        ))
     runtime = AgentCloudRuntime.create(
         profiles=profiles, data_dir=data_dir,
         enable_scheduler=False, enable_background_reflection=False,
+        plugins=[report_section.RequireCompleteSection(resume_report.SOURCE)] if enable_resume_reports else [],
     )
     # No workspace or preexisting
     # optional tools are exposed as a side effect of creating a native runtime.
@@ -60,6 +69,7 @@ def create_learning_progress_runtime(*, mysql, tenant_id: str, data_dir, enable_
         text_attachment.install_tool(runtime.tools)
     if enable_resume_reports:
         resume_report.install_tool(runtime.tools)
+        report_section.install_tool(runtime.tools, resume_report.SOURCE)
     return runtime
 
 

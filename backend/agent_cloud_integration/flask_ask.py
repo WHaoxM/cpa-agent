@@ -12,7 +12,7 @@ from cpa_core.career_resources.learning_records import LEARNING_PROGRESS_URI
 
 from app.services.agent_runtime.egress_pipeline import project_turn
 
-from . import resume_report, text_attachment
+from . import report_section, resume_report, text_attachment
 from .transport import (
     CloudPilotAuthorizationChanged, CloudPilotUnavailable, LearningCloudClient, THREAD_CONTEXT_KEY, TOOL,
 )
@@ -53,7 +53,9 @@ def client_for_selected_turn(*, scope, message, content_parts, interaction_mode,
         refs = [p.get("uri") for p in content_parts if p.get("type") == "resource_ref"]
         if refs != [LEARNING_PROGRESS_URI]:
             if (len(refs) != 1 or os.environ.get("CPA_AGENT_CLOUD_RESUME_REPORTS") != "true"
-                    or not resume_report.selects(refs[0], message)):
+                    or not (resume_report.selects(refs[0], message)
+                            or (isinstance(refs[0], str) and resume_report.URI.fullmatch(refs[0])
+                                and report_section.selection(message) is not None))):
                 return None
             selected_report = refs[0]
         elif report_only:
@@ -149,13 +151,70 @@ def _report_source(*, student_id, uri):
         return None   # Budget/shape mismatch; do not send a clipped projection.
 
 
-def prepared_report_source(*, student_id, uri, prepared):
+def _section_source(*, student_id, uri, chosen):
+    from app.services.db import get_mysql_client
+    from app.services.agent_runtime.resume_report_resources import read_resume_report_resource
+    from app.services.resume_diagnostic_report import ResumeReportNeedsInput, ResumeReportStale
+
+    mysql = get_mysql_client()
+
+    def read(section, offset=0):
+        result = read_resume_report_resource(
+            mysql, student_id=student_id, uri=uri, section=section, offset=offset, limit=report_section.PAGE_SIZE,
+        )
+        if (result.get("uri") != uri or result.get("business_artifact_verified") is not True
+                or result.get("status") not in ("completed", "partial")):
+            raise LookupError("当前用户无法引用该简历报告")
+        return result
+
+    try:
+        outline = read("overview")
+        section, label = "chapters", "章节目录"
+        if chosen:
+            matches = [c for c in outline["data"]["chapters"] if c.get("title") == chosen]
+            if len(matches) != 1 or not isinstance(matches[0].get("id"), str):
+                return None
+            section, label = "chapter:" + matches[0]["id"], chosen
+        rows, total = [], None
+        for offset in range(0, report_section.MAX_ROWS, report_section.PAGE_SIZE):
+            page = read(section, offset)
+            if (page.get("section") != section or page.get("version") != outline["version"]
+                    or page.get("status") != outline["status"]):
+                raise LookupError("报告已变化，请重新引用")
+            coverage, items = page.get("coverage"), page.get("data")
+            if not isinstance(coverage, dict) or not isinstance(items, list):
+                return None
+            if total is None:
+                total = coverage.get("total")
+            if (type(total) is not int or not 0 <= total <= report_section.MAX_ROWS
+                    or coverage.get("total") != total or coverage.get("offset") != offset
+                    or coverage.get("returned") != len(items)
+                    or len(items) != min(report_section.PAGE_SIZE, total - offset)):
+                return None
+            rows.extend(report_section.rows_for(section, items))
+            if len(rows) == total and coverage.get("complete") is True and coverage.get("next_offset") is None:
+                return report_section.validate({
+                    "uri": uri, "version": outline["version"], "status": outline["status"],
+                    "section": section, "title": label, "rows": rows,
+                })
+            if coverage.get("has_more") is not True or coverage.get("next_offset") != len(rows):
+                return None
+        return None
+    except (ResumeReportNeedsInput, ResumeReportStale) as error:
+        raise LookupError("当前用户无法引用该简历报告") from error
+    except ValueError:
+        return None  # Do not send a clipped or non-canonical chapter.
+
+
+def prepared_report_source(*, student_id, uri, prepared, message=None):
     refs = prepared.get("verified_resource_refs") or []
     if (len(refs) != 1 or refs[0].get("uri") != uri
             or refs[0].get("status") not in ("partial", "completed")
             or prepared.get("verified_task_refs") or prepared.get("turn_file_ids") or prepared.get("mount_errors")):
         raise LookupError("当前用户无法引用该简历报告")
-    source = _report_source(student_id=student_id, uri=uri)
+    chosen = report_section.selection(message)
+    source = (_report_source(student_id=student_id, uri=uri) if chosen is None
+              else _section_source(student_id=student_id, uri=uri, chosen=chosen))
     if source is not None and (source["version"], source["status"]) != (refs[0].get("version"), refs[0].get("status")):
         raise LookupError("简历报告的当前来源已变化，请刷新后重新引用")
     return source
@@ -166,6 +225,8 @@ def run_resume_report_turn(client, *, message, session_id, context, source, admi
         thread_id=None, message=message, report_source=source,
         idempotency_key="cpa-r1-" + (admitted_key_sha256 or uuid.uuid4().hex),
     )
+    if "section" in source:
+        return _section_result(client, message, session_id, context, source, native)
     verified = native.get("status") == "completed" and any(
         isinstance(call, dict) and call.get("tool") == resume_report.TOOL and call.get("ok") is True
         and not call.get("truncated") and call.get("ui_view") == resume_report.receipt(source)
@@ -181,6 +242,41 @@ def run_resume_report_turn(client, *, message, session_id, context, source, admi
         "tool_calls": [{"tool_name": resume_report.TOOL, "status": "done" if verified else "unavailable"}],
     }).to_dict()
     # The turn can complete the read even when the authoritative report is partial.
+    return public, {"_next_session_context": {**(context or {}), "interaction_mode": "ask"}}
+
+
+def _section_result(client, message, session_id, context, source, native):
+    offsets = tuple(range(0, max(1, len(source["rows"])), report_section.PAGE_SIZE))
+    expected = {offset: report_section.receipt(source, offset) for offset in offsets}
+    observed = []
+    for call in native.get("tool_calls") or []:
+        if (not isinstance(call, dict) or call.get("tool") != report_section.TOOL
+                or call.get("ok") is not True or call.get("truncated")):
+            continue
+        view = call.get("ui_view") or {}
+        coverage = view.get("coverage") if isinstance(view, dict) else None
+        offset = coverage.get("offset") if isinstance(coverage, dict) else None
+        if type(offset) is int and view == expected.get(offset):
+            observed.append(offset)
+    usage = native.get("usage") or {}
+    keys = ("prompt_tokens", "completion_tokens", "total_tokens")
+    verified = (native.get("status") == "completed" and tuple(observed) == offsets
+                and usage.get("authoritative") is True
+                and all(type(usage.get(k)) is int and usage[k] > 0 for k in keys)
+                and usage["total_tokens"] >= usage["prompt_tokens"] + usage["completion_tokens"])
+    if verified and _section_source(student_id=client.student_id, uri=client.report_uri,
+                                    chosen=report_section.selection(message)) != source:
+        raise LookupError("报告已变化，请重新引用")
+    delivered = sum(expected[offset]["coverage"]["returned"] for offset in set(observed))
+    public = project_turn({
+        "session_id": session_id, "turn_id": native["turn_id"],
+        "engine": resume_report.ENGINE, "interaction_mode": "ask",
+        "turn_status": "completed" if verified else "partial",
+        "reply": (report_section.source_reply(source) if verified else
+                  f"本轮只核验到该范围 {delivered}/{len(source['rows'])} 项，未完成章节回读。"
+                  "请从报告页重新引用，或缩小到单个章节。"),
+        "tool_calls": [{"tool_name": report_section.TOOL, "status": "done" if verified else "partial"}],
+    }).to_dict()
     return public, {"_next_session_context": {**(context or {}), "interaction_mode": "ask"}}
 
 

@@ -614,7 +614,7 @@ def _run_recorded_supervisor_turn(
             from agent_cloud_integration.flask_ask import prepared_report_source
 
             report_source = prepared_report_source(student_id=student_id, uri=candidate.report_uri,
-                                                   prepared=prepared)
+                                                   prepared=prepared, message=message)
             if report_source is None:
                 candidate = None  # Original reader keeps the full shape; no candidate call was made.
         ask_model = None
