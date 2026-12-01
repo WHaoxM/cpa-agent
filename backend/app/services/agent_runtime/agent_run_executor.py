@@ -917,8 +917,17 @@ class AgentRunExecutor:
                     interaction_mode=mode.value,
                 )
             else:
+                from agent_cloud_integration.task_worker import document_release, document_source
+
                 runtime_release = _runtime_release(
                     steps, student_id, capability=capability,
+                    document_selected=bool(
+                        document_release(student_id, capability)
+                        and not explicitly_forbids_personal_reads(user_message, contract_constraints)
+                        and document_source(snapshot, student_id=student_id,
+                                            session_id=run["session_id"], run_id=run_id,
+                                            mysql=self.repository.mysql)
+                    ),
                 )
         except Exception:
             self.repository.fail_run(
@@ -1055,11 +1064,40 @@ class AgentRunExecutor:
                 payload=payload,
             )
 
-        def invoke_with_tool_events(*args, **kwargs):
+        def call_candidate(release, **model_request):
+            from agent_cloud_integration.task_worker import execute_step
+
+            return execute_step(
+                request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
+                student_id=student_id, session_id=session_id, run_id=run_id,
+                plan_version=plan["plan_version"], step_index=step["step_index"],
+                contract=task_contract, task_usage=task_usage, release=release,
+                claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
+                bind_dispatch=lambda binding: self.repository.bind_candidate_step_dispatch(
+                    run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
+                    step_index=int(step["step_index"]), claim_token=claim_token,
+                    expected_contract_revision=task_contract.revision, binding=binding,
+                ),
+                **model_request,
+            )
+
+        def invoke_with_tool_events(subagent_packet, *args, **kwargs):
             if kwargs.get("allow_tools", True):
                 kwargs["tool_event_context"] = event_context
                 kwargs["tool_event_sink"] = append_tool_event
-            return _invoke_subagent(*args, **kwargs)
+            else:
+                from agent_cloud_integration.task_worker import DOCUMENT_RELEASE, bind_document_model, document_source
+
+                if document := runtime_release.get(DOCUMENT_RELEASE):
+                    kwargs["model_call"] = bind_document_model(
+                        subagent_packet,
+                        source_is_current=lambda: document_source(
+                            snapshot, student_id=student_id, session_id=session_id,
+                            run_id=run_id, mysql=self.repository.mysql,
+                        ),
+                        execute=lambda **request: call_candidate(document, **request),
+                    )
+            return _invoke_subagent(subagent_packet, *args, **kwargs)
 
         self._renew_or_stop(run_id, claim_token)
         usage_ledger = None
@@ -1184,21 +1222,7 @@ class AgentRunExecutor:
                             claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
                         )
                     elif candidate_release is not None:
-                        from agent_cloud_integration.task_worker import execute_step
-
-                        output = execute_step(
-                            request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
-                            student_id=student_id, session_id=session_id, run_id=run_id,
-                            plan_version=plan["plan_version"], step_index=step["step_index"],
-                            contract=task_contract, task_usage=task_usage, message=safe_packet.goal,
-                            release=candidate_release,
-                            claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
-                            bind_dispatch=lambda binding: self.repository.bind_candidate_step_dispatch(
-                                run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
-                                step_index=int(step["step_index"]), claim_token=claim_token,
-                                expected_contract_revision=task_contract.revision, binding=binding,
-                            ),
-                        )
+                        output = call_candidate(candidate_release, message=safe_packet.goal)
                     else:
                         output = _invoke_subagent(
                             safe_packet, Blackboard(), None,
@@ -1829,8 +1853,11 @@ class AgentRunExecutor:
                     interaction_mode=interaction_mode or "experts",
                 )
             else:
+                from agent_cloud_integration.task_worker import DOCUMENT_RELEASE
+
                 current = _runtime_release(
                     selected_steps, student_id, capability=capability,
+                    document_selected=DOCUMENT_RELEASE in expected,
                 )
             return current == expected
         except Exception:
@@ -1964,7 +1991,8 @@ def _capability_skill_registry_id(capability) -> Optional[str]:
 
 
 def _runtime_release(steps: list[dict], student_id: str, *, capability=None,
-                     interaction_mode: Optional[str] = None) -> Dict[str, Any]:
+                     interaction_mode: Optional[str] = None,
+                     document_selected: bool = False) -> Dict[str, Any]:
     from .skill_registry import load_skill
 
     selected = {}
@@ -2002,11 +2030,13 @@ def _runtime_release(steps: list[dict], student_id: str, *, capability=None,
         from .student_task import release_contract
         release['student_task'] = release_contract()
         from .resource_access_policy import no_read_safe_goal
-        from agent_cloud_integration.task_worker import release_for_step
+        from agent_cloud_integration.task_worker import DOCUMENT_RELEASE, document_release, release_for_step
 
         candidate = release_for_step(student_id, capability, steps, no_read_goal=no_read_safe_goal())
         if candidate is not None:
             release["cloud_task_step"] = candidate
+        if document_selected and (document := document_release(student_id, capability)) is not None:
+            release[DOCUMENT_RELEASE] = document
     if "school-context" in selected:
         from .school_facts import _load_source, read_owner_school_context
         from ..db.mysql_client import get_mysql_client

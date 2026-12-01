@@ -1,6 +1,7 @@
 """One native, text-only model call granted by the durable CPA worker."""
 
 from contextvars import ContextVar
+from dataclasses import replace
 from hashlib import sha256
 import json
 import re
@@ -8,6 +9,7 @@ from contextlib import aclosing
 
 APP_ID = "cpa_bounded_task_step"
 BODY_FIELD = "cpa_task_step_budget"
+MESSAGES_FIELD = "cpa_task_document_messages"
 RECEIPT_HEADER = "x-cpa-task-step-receipt"
 RECEIPT_KIND = "cpa_task_step_budget_receipt"
 ACTIVE = ContextVar("cpa_task_step_budget", default=None)
@@ -34,13 +36,30 @@ def validate_binding(binding, *, phase):
 
 def validate_grant(value):
     caps = {"input": 1_000_000, "output": 2048, "total": 3_000_000}
-    if (not isinstance(value, dict) or set(value) != {*caps, "phase", "model", "tokenizer"}
+    keys = {*caps, "phase", "model", "tokenizer"}
+    if (not isinstance(value, dict) or set(value) not in (keys, keys | {"document_sha256"})
             or any(type(value[k]) is not int or not 1 <= value[k] <= cap for k, cap in caps.items())
             or not isinstance(value["phase"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["phase"])
             or not isinstance(value["model"], str) or not re.fullmatch(r"[\w./:-]{1,128}", value["model"], re.ASCII)
             or value["tokenizer"] not in ("utf8_bytes_conservative", "tiktoken")):
         raise ValueError("invalid task model grant")
+    if "document_sha256" in value and (not isinstance(value["document_sha256"], str)
+                                      or not re.fullmatch(r"[0-9a-f]{64}", value["document_sha256"])):
+        raise ValueError("invalid task document digest")
     return value
+
+
+def document_digest(messages):
+    if (not isinstance(messages, list) or not 3 <= len(messages) <= 259
+            or any(not isinstance(row, dict) or set(row) != {"role", "content"}
+                   or row["role"] != ("system" if i == 0 else "user")
+                   or not isinstance(row["content"], str) or not row["content"]
+                   for i, row in enumerate(messages))):
+        raise ValueError("invalid host document messages")
+    raw = json.dumps(messages, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(raw) > 32_768:
+        raise ValueError("host document messages exceed bound")
+    return sha256(raw).hexdigest()
 
 
 class ModelCall:
@@ -51,6 +70,15 @@ class ModelCall:
         self.usage = None
         self.finish = None
         self.stop = None
+        self.messages = None
+
+    def bind_messages(self, messages):
+        expected = self.grant.get("document_sha256")
+        if messages is None and expected is None:
+            return
+        if not expected or document_digest(messages) != expected:
+            raise ValueError("task document messages do not match grant")
+        self.messages = messages
 
     def receipt(self):
         return {
@@ -172,6 +200,24 @@ class BudgetedTaskModelProvider:
             call.refuse("task_model_result_incomplete")
 
 
+class BoundDocumentPrompt:
+    """Use the existing host-assembled roles through the native model hook."""
+
+    name = "cpa_bound_document_prompt"
+
+    def setup(self, registrar):
+        async def before_model(ctx, next_handler):
+            bound = ACTIVE.get()
+            if bound is None or (ctx.actor.owner_key, ctx.thread_id) != bound[:2]:
+                raise RuntimeError("task_model_grant_missing")
+            call = bound[2]
+            if call.messages is not None:
+                ctx = replace(ctx, messages=call.messages)
+            return await next_handler(ctx)
+
+        registrar.on_before_model(before_model)
+
+
 def create_runtime(data_dir):
     from contracts import PermissionMode
     from runtime import AgentCloudRuntime, AgentProfile
@@ -184,7 +230,8 @@ def create_runtime(data_dir):
     )
     model = BudgetedTaskModelProvider(OpenAICompatibleProvider(ModelConfig.from_env(), max_retries=0))
     runtime = AgentCloudRuntime.create(
-        data_dir=data_dir, model=model, profiles=[profile], enable_model_retry=False,
+        data_dir=data_dir, model=model, profiles=[profile], plugins=[BoundDocumentPrompt()],
+        enable_model_retry=False,
         use_llm_compaction=False, enable_background_reflection=False, enable_scheduler=False,
     )
     for spec in runtime.tools.list_specs():

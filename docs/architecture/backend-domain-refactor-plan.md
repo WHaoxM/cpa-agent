@@ -630,6 +630,13 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 - **旧绑定对照**：在 `32f632a9` 启动原任务 `run_afa316aebf78477bb1d38feba8cffb8f`，原生已完成且有 967 token 但原 worker 在结算前终止，保留原默认续租 900 秒自然过期。现派发器保护仅有摘要的旧绑定，不重新执行、不记零，仍停在 `needs_reconciliation`。不外推其他中止阶段、取消/改目标并发、实际供应商未返用量或回执永久缺失的自动恢复。
 - **收尾**：冻结的 257 条 Flask 路由逐条一致；Playwright MCP 验收原页面，browser-use CLI 未通过 daemon 检查。已停止本轮隔离进程，清理两个合成账号、三个 run/会话、检查点、专属 SQLite、Redis 及由三次真实退出留下的同运行号未确认投递。不部署、不推送。
 
+**切片 I：原「自动处理」只委托一份短 TXT 的答复，不迁移简历业务。**
+
+- **接线归宿主**：改动限于 `backend/agent_cloud_integration` 和宿主调度/无工具模型调用接缝；`student_task.py`、CPA 业务域、原文件与授权策略不改。只有列入原任务试点的账号、另启 worker 的 `CPA_AGENT_CLOUD_TASK_DOCUMENTS=true`、新计划绑定同 owner/session 的当前任务焦点内单份就绪短 TXT（最多 4,000 字节），且原 Lead 确实选择附件讨论时，才委托其答复。原任务读取、证据标记、校验、MySQL 结算与 UI 回访仍走既有链路；没有新增接口或业务写入。
+- **复用机制**：沿用本节锁定的原生 Agent Cloud 接口，接线使用 `contracts/hooks.py` 的 `on_before_model` 与 `kernel/harness.py` 的现有调用时机；不改原生 Harness，不造新任务机。候选不连 CPA 数据库，不挂载原文件、不调用工具。宿主把原角色顺序的消息脱敏后原样送进该模型调用；消息整体绑定 SHA-256，最多 32 KiB，不裁剪超限消息，超出转接范围时仍走原模型。消息只通过受认证的回环请求交给本轮 actor/thread，不另存附件；正常回话答复仍可能引用材料。原 Lead 已耗用的 token 和调用次数从 MySQL 任务预算中扣除后，再授予候选一次调用及至多 1,024 输出 token。提交后不切回旧模型或自动再调一次；带资料步骤 worker 退出后不套用无资料只读接管，保留待核对。
+- **真实回放**：原 Vue `2212a11`「自动处理」使用输入框上传新合成 TXT，然后只按一次发送，要求读出复盘代号并区分材料写明和未写明的内容。基线 `c2430aa7` 的 `run_1df44122d78747fe9d1f3f321fcbb83f` 得到 `SEA-JADE-84`；试点 `run_a1a80017d3f34df18cf3b388eb50dc13` 得到只在另一合成文件中出现的 `AMBER-QUAY-92`，重新打开原会话仍显示该答复。真实 Qwen 的宿主 Lead 与候选 `trn_6b53151d41884f1a` 分别用 998 与 1,379 token，MySQL 共结算 2,377；同一原生线程只有一次模型回合。MySQL 仍记录同 owner 文件和挂载、原读取开始/完成、一次步骤尝试、`student_submitted_unverified` 和完整读到文末，无保存成果；候选源文代号只见于 SQLite 回合的答复字段，未写进原生用户提问或候选文件库。冻结的 257 条路由逐条一致。实际长文、其他格式、材料续读/修复、跨 worker 带资料恢复未验收；browser-use CLI 未通过 daemon 检查，页面证据由 Playwright MCP 得到。默认 Agent 不切换。
+- **回收与发布**：已停止隔离进程，回收两套合成账号/会话/任务、文件及挂载索引、检查点、Redis 记录及专属候选 SQLite。宿主与候选须使用同版私有协议；若将来更换运行进程，先完成旧发布下的在途计划，不能声称已持久化的旧计划会自动切换。不部署、不推送。
+
 **切片 C：带附件 Ask 的共存实证（`446dd3e4`）**。在旧路径和候选同启的隔离环境中，给配置中的学生用原 Vue `2212a11` 学习页记录新合成章节，从原 AI 助手显式引用 `career://me/learning-progress`，再用原文件输入上传一份合成 TXT。实际 `POST /api/agent/files` 返回 owner/session 下的 `ready`；文件事件重读连续返回 `queued → ingesting → ready`。同一次 Ask 请求同时带原学习引用、`attachment_ids` 和 document part；原 `supervisor` 用真实 Qwen 给出只存在于文件中的第二行「雪松档案-LK42-e22f53183」，刷新仍显示同一答复。此处是完整短 TXT 的内联，不是工具分页或异步 OCR 验收。
 
 - **原有权威**：MySQL 中 `file_33f9ff6c7c884071a20077fce0ea9ba9` 的原字节 SHA-256 为 `57549b6f43e4b1b4566ef6721a77342030786a6841849f2bdd2b9ec4960703ad`；文件、chunk/excerpt/full_text、`session_resource` 挂载及 `session_6adf270eb3ba` 的两条消息均与同一账号对应。另一合成账号读文件、事件、会话均 403。候选正常监听，但没有原生 thread/turn/事件写入，也没有 Redis 原生回合绑定，证明这个同时带学习引用的请求未被候选接走。257 条路由逐条相同；合成账号、文件字节/侧车文件/挂载文件、测试记录和 Redis 会话已回收。
@@ -667,7 +674,7 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
 | 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；已切的只是上述显式引用，默认 Ask、历史预算和回退仍依赖旧运行时。 |
-| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证启动前/运行中暂停与恢复、显式保存，以及单个无资料步骤带预算、回执丢失及持原授权过期后的只读接管；带资料、多步骤工具、其他故障接管及完整 followup 仍未等效。不换队列、不导入 SQLite。 |
+| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证启动前/运行中暂停与恢复、显式保存、单个无资料步骤及回执丢失/认领过期后的只读接管、单份短 TXT 的带预算答复；其他带资料任务、工具多步骤、带资料 worker 接管及完整 followup 仍未等效。不换队列、不导入 SQLite。 |
 | 媒体、语音、报告/规划/职业探索 | 原媒体仍负责上传、解析、挂载和回访；只有上述隔离候选可消费单份有界 TXT。超预算文本的连续授权读取、语音、OCR、完整媒体生命周期和报告/规划/职业探索仍依赖原服务；没有逐项同等替换，不能删除原模块。 |
 
 **收尾和限度**：文中的页面及接口观察来自独立 Playwright MCP；独立 browser-use CLI 诊断仍无 daemon 和浏览器连接，不视作双工具验收通过。隔离进程、合成账号、MySQL 会话/任务/事件/检查点及 Redis 会话/任务结果已回收；最后一轮复用的 SQLite 已清掉该轮确切 thread、turn、事件、审计和全文索引。受文件清理限制，M8 专属 SQLite 子目录 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍在 `output/agent-cloud-m0-qa/m8-runtime`，Python 3.11 环境暂用于后续阶段。默认旧运行时未切换，不部署、不推送。

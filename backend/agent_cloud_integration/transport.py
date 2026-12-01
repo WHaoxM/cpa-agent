@@ -144,6 +144,7 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                         raise ValueError("multiple bound contexts")
                     is_task = isinstance(source, task_step_budget.ModelCall)
                     if is_task:
+                        source.bind_messages(payload.pop(task_step_budget.MESSAGES_FIELD, None))
                         if (path.endswith("/stream") or set(payload) - {"message", "idempotency_key"}
                                 or payload.get("idempotency_key") != "cpa-task-" + source.grant["phase"]
                                 or runtime.store.list_turns(actor, turn_thread)):
@@ -265,7 +266,7 @@ class LearningCloudClient:
             raise CloudPilotUnavailable("候选会话归属未通过核验")
         return thread_id
 
-    def execute_task(self, *, message, grant, bind_dispatch):
+    def execute_task(self, *, message, grant, bind_dispatch, document_messages=None):
         """Bind once before POST; if the response is lost, GET only that result."""
         import httpx
 
@@ -285,6 +286,7 @@ class LearningCloudClient:
                 payload, receipt = self._checked_task_response(http.post(f"/v1/threads/{thread_id}/turns", json={
                     "message": message, "idempotency_key": "cpa-task-" + grant["phase"],
                     task_step_budget.BODY_FIELD: grant,
+                    **({task_step_budget.MESSAGES_FIELD: document_messages} if document_messages is not None else {}),
                 }), binding)
                 return payload, receipt, False
             except (httpx.HTTPError, ValueError):

@@ -795,6 +795,7 @@ def _invoke_subagent(
     ask_context_append_current: bool = False,
     tool_event_context=None,
     tool_event_sink=None,
+    model_call=None,
 ):
     kwargs = dict(
         allow_tools=allow_tools,
@@ -812,7 +813,7 @@ def _invoke_subagent(
     if not allow_tools or interaction_mode == InteractionMode.ASK:
         out = scoped_invoke(
             packet, blackboard, max_tokens=max_tokens,
-            no_tool_output_token_cap=no_tool_output_token_cap, **kwargs,
+            no_tool_output_token_cap=no_tool_output_token_cap, model_call=model_call, **kwargs,
         )
     elif packet.subagent in BUSINESS_SUBAGENTS:
         try:

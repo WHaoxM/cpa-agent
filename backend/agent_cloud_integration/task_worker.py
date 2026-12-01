@@ -5,18 +5,82 @@ import os
 from pathlib import Path
 
 from cpa_platform.auth_context import Principal, RequestScope
+from cpa_platform.redaction import redact_text
 
 from . import task_step_budget
 from .transport import CloudPilotUnavailable, CloudTaskOutcomeUnknown, LearningCloudClient
 
 
+DOCUMENT_RELEASE = "cloud_document_step"
+
+
+def _is_pilot(student_id, capability):
+    return (os.environ.get("CPA_AGENT_CLOUD_TASK_ONLY") == "true"
+            and student_id == os.environ.get("CPA_AGENT_CLOUD_TASK_STUDENT")
+            and getattr(capability, "execution_pipeline", None) == "student_task_v1")
+
+
 def release_for_step(student_id, capability, steps, *, no_read_goal):
-    if (os.environ.get("CPA_AGENT_CLOUD_TASK_ONLY") != "true"
-            or student_id != os.environ.get("CPA_AGENT_CLOUD_TASK_STUDENT")
-            or getattr(capability, "execution_pipeline", None) != "student_task_v1"
+    if (not _is_pilot(student_id, capability)
             or len(steps) != 1 or steps[0]["role"] != "qa"
             or steps[0]["goal"] != no_read_goal or steps[0]["skill_ids"]):
         return None
+    return _model_release()
+
+
+def document_release(student_id, capability):
+    if (_is_pilot(student_id, capability)
+            and os.environ.get("CPA_AGENT_CLOUD_TASK_DOCUMENTS") == "true"):
+        return _model_release()
+    return None
+
+
+def document_source(snapshot, *, student_id, session_id, run_id, mysql):
+    """Read only host metadata. The existing task still checks and reads the document."""
+    from app.services.agent_runtime.media.file_store import get_agent_file_service
+    from app.services.agent_runtime.task_context import TaskContextStore
+
+    context = TaskContextStore(mysql).read(session_id, student_id)
+    if (context.get("active_run_id") != run_id
+            or context.get("revision") != (snapshot.get("task_context_version") or 0) + 1):
+        return None
+    ids = [r["file_id"] for r in context.get("focus") or [] if r.get("file_id")]
+    if len(ids) != 1:
+        return None
+    file = get_agent_file_service().get(ids[0])
+    if (file and file["student_id"] == student_id
+            and file["session_id"] == session_id
+            and file["status"] == "ready"
+            and str(file["filename"]).lower().endswith(".txt")
+            and type(file["size_bytes"]) is int and 0 < file["size_bytes"] <= 4000):
+        return ids[0]
+    return None
+
+
+def bind_document_model(packet, *, execute, source_is_current):
+    if getattr(packet, "capability_id", None) != "student-task-resume":
+        return None
+
+    def model_call(*, messages, max_tokens):
+        from app.services.agent_runtime.budget import current_usage_ledger
+
+        if current_usage_ledger().get("candidate_step"):
+            # A delivery repair is not authority to dispatch a second model.
+            raise RuntimeError("task_answer_validation_failed")
+        if not source_is_current():
+            raise RuntimeError("task_document_source_changed")
+        projection = [{"role": m["role"], "content": redact_text(m["content"], max_len=None)} for m in messages]
+        try:
+            task_step_budget.document_digest(projection)
+        except ValueError:
+            return None  # Outside pilot bounds; the existing model sees the original messages.
+        return execute(message=redact_text(packet.user_utterance, max_len=None),
+                       document_messages=projection, output_token_cap=max_tokens)
+
+    return model_call
+
+
+def _model_release():
     from app.services.agent_runtime.budget import model_capability_for
 
     provider = os.environ.get("LLM_PROVIDER", "")
@@ -35,7 +99,7 @@ def release_for_step(student_id, capability, steps, *, no_read_goal):
 
 def execute_step(*, request_binding, student_id, session_id, run_id, plan_version,
                  step_index, contract, task_usage, message, release,
-                 claim_is_current, bind_dispatch):
+                 claim_is_current, bind_dispatch, document_messages=None, output_token_cap=2048):
     from app.services.agent_runtime.budget import current_usage_ledger, require_turn_token_capacity
 
     ledger = current_usage_ledger()
@@ -43,19 +107,32 @@ def execute_step(*, request_binding, student_id, session_id, run_id, plan_versio
             or not task_usage or task_usage.get("verified") is not True):
         raise CloudPilotUnavailable("当前任务没有可核验的只读预算")
     budget = contract.budget
-    if task_usage["model_calls"] >= budget.max_model_calls:
+    total = ledger["turn_token_cap"]
+    used_input = task_usage["input_tokens"]
+    used_output = task_usage["output_tokens"]
+    calls = ledger["calls"]
+    if task_usage["model_calls"] + len(calls) >= budget.max_model_calls:
         require_turn_token_capacity(1)  # canonical pre-dispatch denial
         raise RuntimeError("task_model_grant_mismatch")
-    out = min(2048, budget.max_call_output_tokens, budget.max_output_tokens - task_usage["output_tokens"],
-              release.get("model_output_cap") or 2048)
-    inp = min(budget.max_call_input_tokens, budget.max_input_tokens - task_usage["input_tokens"],
+    if document_messages is not None:
+        require_turn_token_capacity(0)
+        for call in calls:
+            observed = call["usage"]
+            used_input += observed["prompt_tokens"]
+            used_output += observed["completion_tokens"]
+            total -= observed["total_tokens"]
+    out = min(output_token_cap, budget.max_call_output_tokens, budget.max_output_tokens - used_output,
+              release.get("model_output_cap") or output_token_cap)
+    inp = min(budget.max_call_input_tokens, budget.max_input_tokens - used_input,
               release["window"] - out - 256, release.get("model_input_cap") or release["window"])
-    if out <= 0 or inp <= 0:
-        raise RuntimeError("task_model_grant_mismatch")
+    if out <= 0 or inp <= 0 or total <= 0:
+        raise RuntimeError("turn_token_cap_exceeded")
     phase = task_step_budget.phase_key(run_id, contract.revision, plan_version, step_index)
     grant = task_step_budget.validate_grant({
-        "phase": phase, "input": inp, "output": out, "total": ledger["turn_token_cap"],
+        "phase": phase, "input": inp, "output": out, "total": total,
         "model": release["model"], "tokenizer": release["tokenizer"],
+        **({"document_sha256": task_step_budget.document_digest(document_messages)}
+           if document_messages is not None else {}),
     })
     if not claim_is_current():
         from app.services.agent_runtime.agent_run_store import AgentRunConflict
@@ -67,7 +144,9 @@ def execute_step(*, request_binding, student_id, session_id, run_id, plan_versio
         bind_dispatch(binding)
         ledger["candidate_step"] = binding
 
-    native, receipt, recovered = client.execute_task(message=message, grant=grant, bind_dispatch=remember)
+    native, receipt, recovered = client.execute_task(
+        message=message, grant=grant, bind_dispatch=remember, document_messages=document_messages,
+    )
     return _settle_receipt(native, receipt, recovered, grant, release, claim_is_current)
 
 

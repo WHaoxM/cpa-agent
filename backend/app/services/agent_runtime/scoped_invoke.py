@@ -266,6 +266,7 @@ def scoped_invoke(
     no_tool_output_token_cap: Optional[int] = None,
     tool_event_context: Optional[ToolEventContext] = None,
     tool_event_sink=None,
+    model_call=None,
 ) -> Dict[str, Any]:
     if (tool_event_context is None) != (tool_event_sink is None):
         raise ValueError("tool event context and sink must be supplied together")
@@ -405,7 +406,6 @@ def scoped_invoke(
     if not allow_tools or ask_no_tools:
         from ...utils.llm_client import get_llm_client
 
-        llm = get_llm_client()
         discussion = getattr(packet, 'student_discussion', None)
         if discussion is not None and packet.capability_id != 'student-task-resume':
             raise ValueError('student discussion scope mismatch')
@@ -430,11 +430,11 @@ def scoped_invoke(
                     or no_tool_output_token_cap < 1):
                 raise ValueError("invalid_no_tool_output_token_cap")
             no_tool_limit = min(no_tool_output_token_cap, 2048)
-        reply = llm.chat(
-            messages=messages,
-            temperature=temperature,
-            max_tokens=min(max_tokens, no_tool_limit),
-        ) or "（无工具轻量回复）"
+        output_cap = min(max_tokens, no_tool_limit)
+        delegated = model_call(messages=messages, max_tokens=output_cap) if model_call else None
+        reply = (delegated["reply"] if delegated is not None else get_llm_client().chat(
+            messages=messages, temperature=temperature, max_tokens=output_cap,
+        )) or "（无工具轻量回复）"
         return {
             "reply": redact_text(reply, max_len=8000),
             "tool_calls": list(source_read_cards),
@@ -445,6 +445,7 @@ def scoped_invoke(
             "engine": "scoped_chat",
             "permission_denials": list(gate_ctx.denials),
             "skill_versions": skill_versions,
+            **({"candidate_step": delegated["candidate_step"]} if delegated is not None else {}),
         }
 
     from ..langgraph_agent import _build_llm_with_tools
