@@ -211,9 +211,7 @@ def execute(*, mysql, student_id, session_id, run_id, plan_version, step_index, 
     """Settle one scoped native read at the durable host step boundary."""
     from app.services.agent_runtime.agent_run_store import AgentRunConflict
     from app.services.agent_runtime.budget import current_usage_ledger, require_turn_token_capacity
-    from .read_receipt import settle_bound_read
     from .task_worker import _client
-    from .transport import CloudTaskOutcomeUnknown
 
     ledger = current_usage_ledger()
     if ledger is None or not task_usage or not task_usage.get("verified") or not claim_is_current():
@@ -260,32 +258,71 @@ def execute(*, mysql, student_id, session_id, run_id, plan_version, step_index, 
         message=message, grant=grant, bind_dispatch=remember,
         history_messages=messages, learning_snapshot=source,
     )
+    return _settle(mysql, student_id, native, receipt, ledger["candidate_step"], release,
+                   claim_is_current, event_context, event_sink, readback=recovered)
+
+
+def recover(*, mysql, student_id, session_id, message, binding, release, request_binding,
+            claim_is_current, event_context, event_sink):
+    """Read the already granted phase; this path has no thread creation or POST."""
+    from app.services.agent_runtime.agent_run_store import AgentRunConflict
+    from app.services.agent_runtime.budget import current_usage_ledger
+    from .task_worker import _client
+    from .transport import CloudTaskOutcomeUnknown
+
+    ledger = current_usage_ledger()
+    ledger["candidate_step"] = binding
+    grant = binding["grant"]
+    if (grant["model"] != release["model"] or grant["tokenizer"] != release["tokenizer"]
+            or grant["history_sha256"] != task_step_budget.history_digest(messages_for(message))):
+        raise CloudTaskOutcomeUnknown("candidate_learning_grant_changed")
+    if not claim_is_current():
+        raise AgentRunConflict("worker claim or account auth epoch changed before learning readback")
+    client = _client(request_binding, student_id, session_id)
+    native, receipt = client.read_task(binding=binding)
+    return _settle(mysql, student_id, native, receipt, binding, release,
+                   claim_is_current, event_context, event_sink, readback=True)
+
+
+def _settle(mysql, student_id, native, receipt, binding, release, claim_is_current,
+            event_context, event_sink, *, readback):
+    from app.services.agent_runtime.agent_run_store import AgentRunConflict
+    from .read_receipt import settle_bound_read
+    from .transport import CloudTaskOutcomeUnknown
+
+    if not claim_is_current():
+        raise AgentRunConflict("worker claim or account auth epoch changed during learning read")
+    grant = binding["grant"]
     try:
         tools = settle_bound_read(native, receipt, grant, release, tool_name=TOOL,
                                   stage="agent_cloud_task_learning")
     except RuntimeError as error:
         raise CloudTaskOutcomeUnknown("candidate_learning_receipt_unverified") from error
-    if not claim_is_current():
-        raise AgentRunConflict("worker claim or account auth epoch changed during learning read")
-    if read_source(mysql, student_id) != source:
-        raise RuntimeError("resource_read_result_unverified")
     used = receipt["lookup_calls"]
-    if (sum(p["usage"]["prompt_tokens"] for p in used) > b.max_input_tokens - task_usage["input_tokens"]
-            or sum(p["usage"]["completion_tokens"] for p in used) > b.max_output_tokens - task_usage["output_tokens"]):
+    if (sum(p["usage"]["prompt_tokens"] for p in used) > grant["remaining_input"]
+            or sum(p["usage"]["completion_tokens"] for p in used) > grant["remaining_output"]
+            or len(tools) >= grant["model_calls"]):
         raise CloudTaskOutcomeUnknown("candidate_learning_budget_unverified")
+    bound_result = {**{k: v for k, v in binding.items() if k != "grant"},
+                    "turn_id": native["turn_id"], "attempts": receipt["attempts"],
+                    "readback": readback, "source_sha256": grant["learning_sha256"]}
+    source = read_source(mysql, student_id)
+    if not claim_is_current():
+        raise AgentRunConflict("worker claim or account auth epoch changed while verifying learning source")
+    if source is None or snapshot_digest(source) != grant["learning_sha256"]:
+        return {"reply": "学习记录已变化或无法重新核验，请重新读取。",
+                "incomplete": True, "stop_reason": "resource_read_result_unverified",
+                "tool_calls": [], "skill_versions": [], "candidate_step": bound_result}
     expected = [page_receipt(source, offset) for offset in range(0, len(source["rows"]), PAGE_SIZE)]
     proof = [t.get("ui_view") for t in tools if t.get("ok") is True and not t.get("truncated")]
     public = _project_events(native, used, event_context, event_sink, expected)
     if proof != expected or len(public) != len(expected) or any(c["status"] != "done" for c in public):
         return {"reply": "学习进度尚未完整读回；请重新发起读取，不能把已读到的一页当作全部。",
                 "incomplete": True, "stop_reason": "resource_read_result_unverified",
-                "tool_calls": public, "skill_versions": []}
-    bound = ledger["candidate_step"]
+                "tool_calls": public, "skill_versions": [], "candidate_step": bound_result}
     return {
         "reply": source_reply(source), "tool_calls": public, "skill_versions": [], "verified_facts": [],
-        "candidate_step": {**{k: v for k, v in bound.items() if k != "grant"},
-                           "turn_id": native["turn_id"], "attempts": receipt["attempts"],
-                           "readback": recovered, "source_sha256": snapshot_digest(source)},
+        "candidate_step": bound_result,
     }
 
 

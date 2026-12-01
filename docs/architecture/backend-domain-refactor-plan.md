@@ -711,12 +711,54 @@ domains/agent-cloud/ [通用运行时，保持零 CPA 依赖]
 - **原页面与实际结果**：停止专属 CLI daemon/Chrome 后，Playwright MCP 从真实注册、登录开始；在「技能提升」实际标记 4/4 章，随后在「自动处理」只发一次「只查我已记录的学习进度，按原记录列出课程、章节、完成状态和百分比；只用这份记录，不联网，也不保存。」原 `POST /api/agent/runs` 201；`run_5fddc4c2a93046fab5010d282ffd65a7` / `session_4bb6725a1628` 最终 `completed / terminal`。独立 Python 3.11 候选 `trn_399eaf9465304989` 以真实 `qwen-plus` 发三次调用，共 1,498 token，与 MySQL 记账一致；原单步上限仍为 16,000。原生两页 `offset=0 → 3`、覆盖 3+1 条并有两条成功审计；原任务事件 7–10 对应两对工具开始/结算（回执后投影，不是实时）。初次和重开原会话均显示四章原记录皆为 `100.0%`，注明不代表时长或能力核验；run 与任务会话答复相同、`active_run_id=null`。另一已登录账号读 run/事件为 404、读会话为 403，均不含正文。候选无写入成果或记忆；隔离源记录未被任务改写。冻结 257 条路由逐条一致。
 - **界限与清理**：未开任务陪伴时产生的普通聊天请求不纳入持久任务对照。非标准手工账号 ID 被原候选身份校验拒绝、没有创建原生回合；正向使用正式注册生成的 ID，没有放松校验。本轮验收单来源四条记录，试点最多六条；多资源、超界和带资料回执接管仍未等效。已停止隔离 Flask、Celery、Vue、候选和 CLI 浏览器，回收三个合成账号、三个任务和会话、12 条进度、课程及四个章节、归属明确的 Redis 条目；候选 SQLite 回合、事件、审计和线程已清空。文件移除受限，项目 QA 目录内的专属浏览器配置、CLI 缓存和已清空的 SQLite 目录仍在。默认 Agent 不切换，不部署、不推送。
 
+**切片 P：学习进度步骤在原 worker 退出后的只读接管。**
+
+计划改动树（不改业务域、Vue、公开 API、候选通用运行时或数据库结构）：
+
+```text
+backend/
+├── agent_cloud_integration/task_learning.py                [复用原阶段回执，统一结算来源与事件]
+└── app/services/agent_runtime/
+    ├── agent_run_store.py                                  [识别已绑定、可只读核验的学习步骤]
+    └── agent_run_executor.py                               [复用原认领、事件和会话结算]
+```
+
+```mermaid
+flowchart LR
+  UI[原自动处理] --> Host[原任务 API]
+  Host --> DB[(MySQL 认领与原会话)]
+  DB --> Old[原 worker]
+  Old --> Native[候选原生回合与回执]
+  DB --> New[接管 worker]
+  Native -->|原阶段 GET| New
+  Source[(本人学习记录)] -->|核验版本与摘要| New
+  New --> DB
+  DB -->|重开原会话| UI
+```
+
+```mermaid
+flowchart LR
+  A[已有单个运行中 QA 步骤] --> B[有效阶段绑定和原认领超时]
+  B --> C[新认领校验 owner 和发布]
+  C --> D[只读原生回执与核验实际预算]
+  D -->|来源不变| E[按原调用 ID 去重事件并结算]
+  D -->|来源已改| F[保留核验用量 不发布旧结果]
+  D -->|回执无法核验| G[需核对 不重投模型]
+```
+
+实施顺序：先由原按钮复现崩溃，再扩展已有阶段回执的接管判定和结算，最后分别验证资料不变、已变化的结果。复用锁定版原生 `get_turn_by_idempotency_key`、`list_events`、`fold_events_to_public_turn` 和已有 host 回执 GET；不开新队列协议、不把原生 SQLite 变成宿主任务权威。
+
+- **基线与注入点**：`05794544`、原 Vue `2212a11` 的「技能提升 → 自动处理」，使用独立 browser-use CLI。隔离真实 Flask/MySQL/Redis/Celery、真实 `qwen-plus`。只在 QA worker 将认领租约设为 50 秒、每 10 秒续租，并在原 `append_tool_call_event` 提交第一个 `career_data_read` 开始事件后退出进程；实际原生回合、事件和响应未改写。基线 `run_6a841271553b4f50a2f6385fb083f750` 在 `trn_2da589fae746412a` 完成两页、实耗 1,453 token 后仍不能接管；MySQL 租约自然过期、派发后为 `needs_reconciliation / worker_claim_expired`，页面显示「需要核对执行结果」。
+- **只读接管与去重**：保持相同故障点，停止 CLI 后独立用 Playwright MCP 新建 `run_d6c19dcdb6854e4bab97eba6e64d6aa5`。新 worker 用同一阶段的 GET 回读 `trn_ab0a331007b44582`，核对原账号、任务及发布、输入摘要、预算授权和来源摘要。未建线程或重发 POST。两次认领、一次步骤尝试；原生三次模型调用共 1,453 token、两页（0、3）与 MySQL 一次结算一致。首个工具事件保留为 7，另补齐 11–13，事件序号连续且无重复；显式重复投递原 run 被现认领门拒绝，原生回合数不增。重新打开 `session_4a328315865c` 可见四条原记录，原 run 与会话答复一致，`completed / terminal`，没有写入成果；另一合成账号读 run、事件、会话分别为 404、404、403，无正文。
+- **来源变化对照**：`run_80271b7e406c49a796123306c6f43454` 的候选 `trn_e63fdb3dfa6b426a` 同样先读两页并完成，原 worker 退出后从真实学习页取消第 3 章的已学标记（200，权威记录为 0%、未完成）。接管仍只发 GET，结算实际 1,453 token/两次工具；因摘要已变，步骤为 `resource_read_result_unverified`，任务 `failed / terminal`，原页面显示未发布结论，原任务会话无最终资料、没有写入成果。保留崩溃前已写入的那条开始事件，不用过时回执补成有效读结果。
+- **边界与清理**：无可核验回执保留待核对，不自动补发；跨发布不得用不匹配的旧绑定，停用试点前先处理在途步骤。短 TXT、其他来源、取消/撤权并发、缺失回执及确定性收尾进程中断不计为本切片验收。冻结 257 条路由逐条一致。停止隔离服务，清理两账号、三任务/会话、检查点、四条进度、合成课程/章、十项归属明确的 Redis 条目及三原生回合/搜索索引。复用的 QA 浏览器配置和空 SQLite 基线留在原项目 QA 目录。无 CPA 业务域或通用 Agent Cloud 源码改动，默认不切换，不推送、不部署。
+
 **退役前未覆盖的实际消费者**：
 
 | 路径 | 当前权威与退役门槛 |
 | --- | --- |
 | 默认 JSON/SSE Ask 与历史 | Flask `SessionManager` 的 Redis 状态、MySQL 会话和幂等；试点已接通短会话无工具最终调用及其同键重放，并验证限定长度的长会话原生检索和原文回读。超界历史、长上下文压力、其他证据/工具组合及回退仍依赖旧运行时。 |
-| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证暂停/恢复、显式保存、无资料步骤接管、单份短 TXT 答复、自然语言补充修订，以及原通用任务 API 和「自动处理」分别在原单步预算内读取本人学习进度。其他带资料任务、多资源/多步骤工具、带资料接管与其他跟进意图和故障均未等效。不换队列、不导入 SQLite。 |
+| 任务模式 `/api/agent/runs`、followup/control/resume 及事件 | 原 MySQL run、plan/contract revision、outbox、Celery 的 `cpa.agent.run` 认领、过期/取消和事件游标。已实证暂停/恢复、显式保存、无资料步骤接管、单份短 TXT 答复、自然语言补充修订，以及原通用任务 API 和「自动处理」分别在原单步预算内读取本人学习进度；「自动处理」另已验该学习步骤的跨 worker 回执接管和资料变化拒绝发布。其他带资料任务、多资源/多步骤工具、其他资料接管与跟进意图和故障均未等效。不换队列、不导入 SQLite。 |
 | 媒体、语音、报告/规划/职业探索 | 原媒体仍负责上传、解析、挂载和回访；隔离候选可消费单份有界 TXT，并回读单份明确引用报告的状态/限制、目录及短章节。超预算文本连续读取、语音、OCR、完整报告分析、规划及职业探索仍依赖原服务；没有逐项同等替换，不能删除原模块。 |
 
 **收尾和限度**：旧切片中标记 browser-use CLI 缺 daemon 的验证不追溯为通过。切片 O 使用项目目录下的独立 Chrome 配置及 loopback CDP 恢复 CLI，再关停该会话，串行使用独立 Playwright MCP。旧切片遗留的 `native-learning-slice`、`native-learning-browser`、`native-learning-sse`、`native-learning-durable`、`durable-worker.log` 和临时构建仍单独管理；Python 3.11 环境供后续阶段复用。默认旧运行时未切换，不部署、不推送。

@@ -177,6 +177,7 @@ class AgentRunExecutor:
 
     def _take_over_bound_step(self, run, contract, readback, run_id, student_id, claim_token) -> bool:
         """Read the original active phase before consulting an interrupted graph checkpoint."""
+        from agent_cloud_integration import task_learning
         from .expert_capabilities import CapabilitySelectionError, resolve_explicit_capability
         from .resource_access_policy import explicitly_forbids_personal_reads, validate_no_read_plan
 
@@ -188,14 +189,24 @@ class AgentRunExecutor:
         try:
             capability = resolve_explicit_capability(snapshot)
         except CapabilitySelectionError:
-            capability = None
-        if (contract is None or contract.reads or contract.writes or capability is None
-                or capability.execution_pipeline != "student_task_v1"
-                or not explicitly_forbids_personal_reads(snapshot.get("message"), contract.constraints)
-                or not validate_no_read_plan(capability, steps)
-                or steps[0]["step_index"] != readback["step_index"]
+            scope_is_valid = False
+        else:
+            no_reads = contract is not None and explicitly_forbids_personal_reads(
+                snapshot.get("message"), contract.constraints,
+            )
+            if "learning_sha256" in binding["grant"]:
+                scope_is_valid = (not no_reads and task_learning.selected(snapshot, contract, capability)
+                                  and isinstance(release.get(task_learning.RELEASE), dict))
+            else:
+                scope_is_valid = (no_reads and not (contract.reads or contract.writes)
+                                  and capability is not None
+                                  and capability.execution_pipeline == "student_task_v1"
+                                  and validate_no_read_plan(capability, steps)
+                                  and isinstance(release.get("cloud_task_step"), dict))
+        if (not scope_is_valid or len(steps) != 1 or steps[0]["step_index"] != readback["step_index"]
                 or steps[0]["status"] != "running"
-                or not isinstance(release.get("cloud_task_step"), dict)):
+                or not self._release_matches(release, steps, student_id, capability,
+                                             snapshot["interaction_mode"])):
             self.repository.finish_step(
                 run_id, student_id=student_id, plan_version=int(run["current_plan_version"]),
                 step_index=int(readback["step_index"]), outcome="needs_reconciliation",
@@ -1195,11 +1206,16 @@ class AgentRunExecutor:
                 call_cap = min(call_cap, one_call_cap) if call_cap is not None else one_call_cap
             from agent_cloud_integration import task_learning
             learning_release = runtime_release.get(task_learning.RELEASE)
+            if candidate_readback is None:
+                ledger_options = self._task_usage_ledger_options(task_contract, task_usage)
+            else:
+                original_model_calls = candidate_readback["grant"].get("model_calls", 1)
+                ledger_options = {"model_call_cap": original_model_calls,
+                                  "tool_call_cap": original_model_calls - 1}
             with capture_usage_ledger(
                 "agent_run_step", turn_token_cap=call_cap,
                 session_id=session_id or None, student_id=student_id,
-                **(self._task_usage_ledger_options(task_contract, task_usage) if candidate_readback is None
-                   else {"model_call_cap": 1, "tool_call_cap": 0}),
+                **ledger_options,
             ) as usage_ledger:
                 if no_personal_reads:
                     clarification = no_read_clarification(
@@ -1303,20 +1319,26 @@ class AgentRunExecutor:
                         TaskContextStore(self.repository.mysql).assert_run_binding(
                             session_id, student_id, run_id, snapshot["task_context_version"] + 1,
                         )
-                    output = task_learning.execute(
+                    learning_context = dict(
                         mysql=self.repository.mysql, student_id=student_id, session_id=session_id,
-                        run_id=run_id, plan_version=plan["plan_version"], step_index=step["step_index"],
-                        message=snapshot["message"], contract=task_contract, task_usage=task_usage,
-                        release=learning_release,
+                        message=snapshot["message"], release=learning_release,
                         request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
                         claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
-                        bind_dispatch=lambda binding: self.repository.bind_candidate_step_dispatch(
-                            run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
-                            step_index=int(step["step_index"]), claim_token=claim_token,
-                            expected_contract_revision=task_contract.revision, binding=binding,
-                        ),
                         event_context=event_context, event_sink=append_tool_event,
                     )
+                    if candidate_readback is not None:
+                        output = task_learning.recover(binding=candidate_readback, **learning_context)
+                    else:
+                        output = task_learning.execute(
+                            run_id=run_id, plan_version=plan["plan_version"], step_index=step["step_index"],
+                            contract=task_contract, task_usage=task_usage,
+                            bind_dispatch=lambda binding: self.repository.bind_candidate_step_dispatch(
+                                run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
+                                step_index=int(step["step_index"]), claim_token=claim_token,
+                                expected_contract_revision=task_contract.revision, binding=binding,
+                            ),
+                            **learning_context,
+                        )
                     if output is None:
                         if student_task:
                             raise RuntimeError("resource_read_result_unverified")
@@ -1516,6 +1538,7 @@ class AgentRunExecutor:
                     step_index=int(step["step_index"]),
                     outcome="failed",
                     result={"reply": str(output.get("reply") or "")[:8000],
+                            **({"candidate_step": output["candidate_step"]} if "candidate_step" in output else {}),
                             "skill_versions": output.get("skill_versions") or [],
                             "tool_calls": _safe_tool_call_cards(output.get("tool_calls")),
                             "tool_call_count": _phase_tool_call_count(
