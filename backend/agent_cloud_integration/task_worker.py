@@ -14,6 +14,7 @@ from .transport import CloudPilotUnavailable, CloudTaskOutcomeUnknown, LearningC
 
 DOCUMENT_RELEASE = "cloud_document_step"
 DOCUMENT_MAX_SOURCE_BYTES = 64 * 1024
+DOCUMENT_SUFFIXES = {".txt", ".pdf"}
 
 
 def _is_pilot(student_id, capability):
@@ -38,7 +39,7 @@ def document_release(student_id, capability):
 
 
 def document_source(snapshot, *, student_id, session_id, run_id, mysql):
-    """Read only host metadata. The existing task still checks and reads the document."""
+    """Select owner-bound text sources; never pass the PDF or images to the candidate."""
     from app.services.agent_runtime.media.file_store import get_agent_file_service
     from app.services.agent_runtime.task_context import TaskContextStore
 
@@ -54,11 +55,60 @@ def document_source(snapshot, *, student_id, session_id, run_id, mysql):
     for fid in ids:
         file = store._load_file(fid)
         if (not file or file["student_id"] != student_id or file["session_id"] != session_id
-                or file["status"] != "ready" or not str(file["filename"]).lower().endswith(".txt")
+                or file["status"] != "ready"
                 or type(file["size_bytes"]) is not int or file["size_bytes"] < 1):
             return None
-        total += file["size_bytes"]
-    return ids if total <= DOCUMENT_MAX_SOURCE_BYTES else None
+        suffix = Path(file["filename"]).suffix.lower()
+        if suffix == ".txt":
+            total += file["size_bytes"]
+        elif suffix == ".pdf":
+            size = _verified_ocr_text_size(file)
+            if size is None:
+                return None
+            total += size
+        else:
+            return None
+        if total > DOCUMENT_MAX_SOURCE_BYTES:
+            return None
+    return ids
+
+
+def _verified_ocr_text_size(file):
+    """Admit only an already-ready OCR artifact with text on every actual PDF page."""
+    from app.config import Config
+    from app.services.agent_runtime.media.document_access import _full_text
+    from app.services.agent_runtime.media.types import MAX_UPLOAD_BYTES
+
+    ingest = file.get("ingest_meta") or {}
+    if (ingest.get("engine") not in {"sidecar", "mineru"}
+            or ingest.get("source_coverage") == "unverified"
+            or file["size_bytes"] > MAX_UPLOAD_BYTES):
+        return None
+    blocks = ingest.get("blocks")
+    if not isinstance(blocks, list) or len(blocks) != ingest.get("block_count"):
+        return None
+    pages = {b["page"] for b in blocks if isinstance(b, dict)
+             and type(b.get("page")) is int and str(b.get("text") or "").strip()}
+    if not pages:
+        return None
+    path = Path(file.get("storage_path") or "")
+    expected = (Path(Config.UPLOAD_FOLDER) / "agent_files" / (file["file_id"] + ".pdf")).resolve()
+    if path.resolve() != expected or not path.is_file():
+        return None
+    try:
+        import fitz
+
+        with fitz.open(path) as pdf:
+            count = pdf.page_count
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+    if not count or len(pages) != count or (min(pages), max(pages)) not in ((0, count - 1), (1, count)):
+        return None
+    full, source = _full_text(file["file_id"])
+    if (not full.strip() or source.get("_text_source") != "full_text"
+            or any(source.get(key) for key in ("_source_truncated", "_layout_incomplete", "_repair_pending"))):
+        return None
+    return len(full.encode("utf-8"))
 
 
 def validate_document_checkpoint(checkpoint, grant):
@@ -80,7 +130,8 @@ def validate_document_checkpoint(checkpoint, grant):
         raise ValueError("invalid document coverage")
     files, reads, evidence = rows
     if any(set(f) != {"file_id", "name"} or not re.fullmatch(r"file_[A-Za-z0-9]+", str(f["file_id"]))
-           or not isinstance(f["name"], str) or not f["name"].lower().endswith(".txt") for f in files):
+           or not isinstance(f["name"], str) or Path(f["name"]).suffix.lower() not in DOCUMENT_SUFFIXES
+           for f in files):
         raise ValueError("invalid document focus")
     ids = [f["file_id"] for f in files]
     names = {f["file_id"]: f["name"] for f in files}

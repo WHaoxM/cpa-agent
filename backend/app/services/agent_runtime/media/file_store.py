@@ -526,10 +526,12 @@ class AgentFileService:
         full = full_artifact.get("body_text") or ""
         was_truncated = bool((full_artifact.get("meta") or {}).get("truncated"))
         source_incomplete = _layout_blocks_incomplete(record)
+        is_pdf = _ext_name(name) == "pdf"
+        failed_pdf = is_pdf and record.get("status") == FileStatus.FAILED.value
 
-        if not was_truncated and not source_incomplete:
+        if not (was_truncated or source_incomplete or failed_pdf):
             return self.public_meta(record)
-        if source_incomplete and not was_truncated and _ext_name(name) == "pdf":
+        if is_pdf and (failed_pdf or (source_incomplete and not was_truncated)):
             from ....pipeline.entity_extractor.pdf_engines import (
                 EngineStatus,
                 get_mineru_state,
