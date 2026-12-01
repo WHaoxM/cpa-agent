@@ -1,0 +1,95 @@
+# Declarative data source & budget configuration for domains/intel-pipeline.
+# Pure channel/transport/quota config — zero hardcoded business keywords.
+# Dynamic queries are generated at runtime by processors/query_planner.py from:
+#   1. Data-gap feedback queue (intel_collection_targets)
+#   2. Authoritative taxonomy (std_role_families, std_skills)
+#   3. Rising new-term candidates (taxonomy_candidates)
+
+jobs:
+  tencent:
+    enabled: true
+    requires_env: []
+    mode: full_sweep_plus_gaps   # broad pagination without keyword + targeted gap fill
+    page_size: 20
+    full_sweep_pages: 2
+    max_gap_queries: 3
+
+  ashby:
+    enabled: true
+    requires_env: []
+    boards:
+      - openai
+      - cursor
+      - perplexity
+      - vercel
+    limit_per_board: 20
+
+  greenhouse:
+    enabled: true
+    requires_env: []
+    boards:
+      - anthropic
+      - stripe
+    limit_per_board: 20
+
+  remotive:
+    enabled: true
+    requires_env: []
+    categories:
+      - software-dev
+      - data
+    limit: 20
+
+projects:
+  github:
+    enabled: true
+    requires_env: []
+    optional_env: ["GITHUB_TOKEN"]
+    query_strategy: gaps_taxonomy_candidates
+    max_queries_per_run: 5
+    per_query_limit: 8
+
+sentiment:
+  rss:
+    enabled: true
+    requires_env: []
+    feeds:
+      - name: v2ex_jobs
+        url: "https://www.v2ex.com/feed/tab/jobs.xml"
+        default_region: "national"
+      - name: v2ex_tech
+        url: "https://www.v2ex.com/feed/tab/tech.xml"
+        default_region: "national"
+      - name: hn_front
+        url: "https://hnrss.org/frontpage"
+        default_region: "global"
+      - name: ruanyifeng
+        url: "https://www.ruanyifeng.com/blog/atom.xml"
+        default_region: "national"
+    limit_per_feed: 12
+
+  rsshub:
+    enabled: true
+    requires_env: ["RSSHUB_BASE_URL"]
+    routes:
+      - name: juejin_backend
+        path: "/juejin/category/backend"
+        default_region: "national"
+      - name: juejin_ai
+        path: "/juejin/category/ai"
+        default_region: "national"
+    limit_per_feed: 10
+
+  trendradar:
+    enabled: true
+    requires_env: ["TRENDRADAR_MCP_URL"]
+    query_strategy: gaps_taxonomy_candidates
+    max_topics_per_run: 5
+
+taxonomy:
+  esco:
+    enabled: true
+    requires_env: []
+    query_strategy: taxonomy_and_candidates
+    max_queries_per_run: 5
+    limit_per_query: 5

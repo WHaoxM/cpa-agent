@@ -843,6 +843,78 @@ def create_http_app(runtime: AgentCloudRuntime, *, allow_dev_default_actor: bool
             raise HTTPException(status_code=404, detail="Inbox item not found.")
         return {"read": True, "item_id": item_id}
 
+    @app.get("/v1/inbox/ranked")
+    async def list_ranked_inbox(
+        limit: int = Query(default=3, ge=1, le=20),
+        unread_only: bool = Query(default=True),
+        actor: ActorScope = Depends(resolve_actor),
+    ) -> dict[str, Any]:
+        if runtime.inbox_ranker is None:
+            items = runtime.schedules.list_inbox(actor, unread_only=unread_only, limit=limit)
+            return {"items": [i.model_dump(mode="json") for i in items], "ranked": False}
+        items = runtime.inbox_ranker.rank_today_inbox(actor, limit=limit, unread_only=unread_only)
+        return {"items": items, "ranked": True}
+
+    @app.post("/v1/inbox/{item_id}/feedback")
+    async def submit_inbox_feedback(
+        item_id: str,
+        payload: dict[str, Any],
+        actor: ActorScope = Depends(resolve_actor),
+    ) -> dict[str, Any]:
+        action = str(payload.get("action") or "").strip().lower()
+        if action not in {"useful", "too_shallow", "dismiss", "mute"}:
+            raise HTTPException(status_code=422, detail="action must be useful|too_shallow|dismiss|mute")
+        note = str(payload.get("note") or "")
+        if runtime.inbox_ranker is not None:
+            res = runtime.inbox_ranker.apply_feedback(
+                actor,
+                item_id=item_id,
+                action=action,  # type: ignore[arg-type]
+                note=note,
+            )
+            if res is None:
+                raise HTTPException(status_code=404, detail="Inbox item not found.")
+            return res
+        updated = runtime.schedules.record_inbox_feedback(
+            actor,
+            item_id,
+            action=action,  # type: ignore[arg-type]
+            note=note,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Inbox item not found.")
+        return {"item": updated.model_dump(mode="json")}
+
+    @app.post("/v1/inbox/clip")
+    async def submit_async_clip(
+        payload: dict[str, Any],
+        actor: ActorScope = Depends(resolve_actor),
+    ) -> dict[str, Any]:
+        if runtime.async_clip is None:
+            raise HTTPException(status_code=503, detail="AsyncClipExtension is not enabled.")
+        title = str(payload.get("title") or "").strip() or "Untitled Clip"
+        raw_text = str(payload.get("raw_text") or payload.get("content") or "").strip()
+        if not raw_text:
+            raise HTTPException(status_code=422, detail="raw_text/content is required.")
+        source_url = str(payload.get("source_url") or "")
+        topic_tag = str(payload.get("topic_tag") or "clip")
+        return runtime.async_clip.enqueue_clip(
+            actor,
+            title=title,
+            raw_text=raw_text,
+            source_url=source_url,
+            topic_tag=topic_tag,
+        )
+
+    @app.get("/v1/inbox/clips")
+    async def list_async_clips(
+        limit: int = Query(default=20, ge=1, le=100),
+        actor: ActorScope = Depends(resolve_actor),
+    ) -> dict[str, Any]:
+        if runtime.async_clip is None:
+            return {"items": []}
+        return {"items": runtime.async_clip.list_clips(actor, limit=limit)}
+
     return app
 
 

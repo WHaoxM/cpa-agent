@@ -1,0 +1,114 @@
+# Authoritative seed skill taxonomy (bootstrapped into std_skills + std_skill_aliases).
+skills:
+  - skill_id: skill_python
+    canonical_name: Python
+    category: programming_language
+    aliases: ["python", "python3", "py"]
+  - skill_id: skill_go
+    canonical_name: Go
+    category: programming_language
+    aliases: ["go", "golang"]
+  - skill_id: skill_java
+    canonical_name: Java
+    category: programming_language
+    aliases: ["java", "jvm", "spring", "spring boot", "springboot"]
+  - skill_id: skill_cpp
+    canonical_name: C++
+    category: programming_language
+    aliases: ["c++", "cpp", "c/c++"]
+  - skill_id: skill_typescript
+    canonical_name: TypeScript
+    category: programming_language
+    aliases: ["typescript", "ts", "javascript", "js"]
+  - skill_id: skill_rust
+    canonical_name: Rust
+    category: programming_language
+    aliases: ["rust", "rustlang"]
+  - skill_id: skill_sql
+    canonical_name: SQL
+    category: data
+    aliases: ["sql", "mysql", "postgresql", "postgres", "pg"]
+  - skill_id: skill_redis
+    canonical_name: Redis
+    category: infrastructure
+    aliases: ["redis", "缓存"]
+  - skill_id: skill_kafka
+    canonical_name: Kafka
+    category: infrastructure
+    aliases: ["kafka", "消息队列", "mq", "rocketmq"]
+  - skill_id: skill_docker
+    canonical_name: Docker
+    category: infrastructure
+    aliases: ["docker", "容器"]
+  - skill_id: skill_kubernetes
+    canonical_name: Kubernetes
+    category: infrastructure
+    aliases: ["kubernetes", "k8s", "容器编排"]
+  - skill_id: skill_fastapi
+    canonical_name: FastAPI
+    category: backend_framework
+    aliases: ["fastapi"]
+  - skill_id: skill_vue
+    canonical_name: Vue
+    category: frontend_framework
+    aliases: ["vue", "vue3", "vue.js", "vuejs"]
+  - skill_id: skill_react
+    canonical_name: React
+    category: frontend_framework
+    aliases: ["react", "reactjs", "next.js", "nextjs"]
+  - skill_id: skill_pytorch
+    canonical_name: PyTorch
+    category: ai_ml
+    aliases: ["pytorch", "torch"]
+  - skill_id: skill_llm
+    canonical_name: LLM
+    category: ai_ml
+    aliases: ["llm", "大模型", "大语言模型", "aigc", "gpt", "transformer"]
+  - skill_id: skill_rag
+    canonical_name: RAG
+    category: ai_ml
+    aliases: ["rag", "检索增强", "检索增强生成"]
+  - skill_id: skill_agent
+    canonical_name: AI Agent
+    category: ai_ml
+    aliases: ["agent", "ai agent", "智能体", "langgraph", "langchain", "mcp"]
+  - skill_id: skill_ml
+    canonical_name: Machine Learning
+    category: ai_ml
+    aliases: ["machine learning", "机器学习", "深度学习", "deep learning", "nlp", "推荐系统"]
+  - skill_id: skill_spark
+    canonical_name: Spark
+    category: data
+    aliases: ["spark", "flink", "hadoop", "大数据", "hive"]
+  - skill_id: skill_neo4j
+    canonical_name: Neo4j
+    category: data
+    aliases: ["neo4j", "知识图谱", "knowledge graph", "cypher"]
+  - skill_id: skill_linux
+    canonical_name: Linux
+    category: infrastructure
+    aliases: ["linux", "unix", "shell"]
+  - skill_id: skill_distributed
+    canonical_name: Distributed Systems
+    category: architecture
+    aliases: ["分布式", "微服务", "高并发", "distributed systems", "microservices"]
+  - skill_id: skill_eval
+    canonical_name: AI Evaluation
+    category: ai_ml
+    aliases: ["eval", "评测", "模型评测", "benchmark"]
+
+prerequisites:
+  - skill_id: skill_rag
+    requires: skill_llm
+  - skill_id: skill_agent
+    requires: skill_llm
+  - skill_id: skill_agent
+    requires: skill_python
+  - skill_id: skill_fastapi
+    requires: skill_python
+  - skill_id: skill_pytorch
+    requires: skill_python
+  - skill_id: skill_kubernetes
+    requires: skill_docker
+  - skill_id: skill_distributed
+    requires: skill_linux

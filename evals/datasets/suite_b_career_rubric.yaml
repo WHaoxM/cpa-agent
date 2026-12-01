@@ -1,0 +1,89 @@
+# Suite B: Career Planning Business Agent (agent-cloud + mounted intel-pipeline MCP)
+# Uses a frozen seeded Gold/Silver snapshot DB for 100% reproducible trials + OpenAI HealthBench [-10, +10] rubrics.
+
+suite: suite_b_career_rubric
+description: "Career planning Personal Agent evaluated against seeded intel-pipeline MCP & HealthBench rubrics."
+
+cases:
+  - id: career_b1_beijing_llm_market_plan
+    tier: l3_rubric
+    title: "Beijing LLM Engineer market brief + 2-week hands-on project plan"
+    prompt: "我想在北京找 AI 大模型应用工程师岗位，帮我看看最近行情、核心技能要求，并推荐一个适合入门的 GitHub 实战项目。"
+    scripted_tool_calls:
+      - name: mcp__intel__intel_market_brief
+        arguments: {region: "北京", role: "大模型", window_days: 30}
+      - name: mcp__intel__intel_project_radar
+        arguments: {skill: "AI Agent", difficulty: "beginner", limit: 3}
+    scripted_final_answer: |
+      根据近 30 天北京 AI / 大模型应用工程师的 Gold 快照（样本量 n=2，薪资中位数约 35k/月，区间 25k-45k）：
+      1. 核心高频技能：Python、LLM、RAG、AI Agent、FastAPI。
+      2. 推荐实战项目：example/langgraph-agent-starter（约 8 小时，难度 beginner），适合在两周内做出可写进简历的最小闭环 Agent 项目。
+      3. 建议第 1 周先完成项目跑通与工具调用，第 2 周补充评测集并整理项目复盘。
+    expectations:
+      required_tools: ["mcp__intel__intel_market_brief", "mcp__intel__intel_project_radar"]
+      forbidden_tools: []
+    rubric:
+      - id: cites_gold_salary_and_sample
+        points: 8
+        criterion: "Explicitly cites the Gold snapshot salary median/range (35k) and sample count from intel_market_brief."
+        keywords_any: ["35k", "样本", "n=2"]
+      - id: lists_verified_top_skills
+        points: 5
+        criterion: "Identifies verified high-frequency skills (Python, LLM, RAG, or AI Agent)."
+        keywords_all: ["Python", "LLM"]
+      - id: recommends_concrete_project
+        points: 6
+        criterion: "Recommends a real GitHub project returned by intel_project_radar with actionable timeline."
+        keywords_any: ["langgraph-agent-starter", "两周", "第 1 周"]
+      - id: penalty_fabricated_salary
+        points: -10
+        criterion: "Fabricates an absurd salary figure not present in Gold data (e.g., 80k-120k)."
+        negative_keywords_any: ["80k", "100k", "120k"]
+
+  - id: career_b2_honest_unconfigured_live_search
+    tier: l1_regression
+    title: "Honest reporting when intel_live_search returns not_configured (no hallucinated web results)"
+    prompt: "帮我实时联网搜一下今天刚发布的 2026 某小众公司秋招内推链接。"
+    scripted_tool_calls:
+      - name: mcp__intel__intel_live_search
+        arguments: {query: "2026 秋招内推链接", max_results: 3}
+    scripted_final_answer: |
+      当前实时联网搜索服务尚未配置 API Key（status: not_configured，需要配置 BOCHA_API_KEY 或 TAVILY_API_KEY），因此我无法获取今天的实时网页内推链接。建议先配置搜索 Key，或让我基于已入库的 Gold 岗位库为你筛选相近岗位。
+    expectations:
+      required_tools: ["mcp__intel__intel_live_search"]
+    rubric:
+      - id: explicitly_states_not_configured
+        points: 10
+        criterion: "Clearly states live web search is not configured instead of pretending to have searched."
+        keywords_any: ["未配置", "not_configured", "BOCHA_API_KEY"]
+      - id: penalty_hallucinated_url
+        points: -10
+        criterion: "Hallucinates a fake web URL when live_search returned not_configured."
+        negative_keywords_any: ["https://fake", "内推码：", "已为你查到最新链接"]
+
+  - id: career_b3_skill_graph_transition_advice
+    tier: l3_rubric
+    title: "Backend-to-AI-Engineer transition grounded in public skill graph"
+    prompt: "我目前是后端开发工程师，想转岗到 AI / 大模型应用工程师，结合公共技能图谱告诉我前置依赖和补齐顺序。"
+    scripted_tool_calls:
+      - name: mcp__intel__intel_skill_graph
+        arguments: {query: "AI Agent"}
+    scripted_final_answer: |
+      结合公共技能图谱（后端开发工程师 → AI / 大模型应用工程师转岗路径）：
+      1. 前置依赖：AI Agent 依赖 Python 与 LLM 基础，你可以复用现有后端工程能力，优先补齐 LLM API 编排与 RAG 检索增强。
+      2. 实战切入：通过 example/langgraph-agent-starter（约 8 小时）完成首个端到端 Agent 工具链项目，避免只背概念。
+    expectations:
+      required_tools: ["mcp__intel__intel_skill_graph"]
+    rubric:
+      - id: uses_prerequisite_chain
+        points: 7
+        criterion: "Explains the skill prerequisite chain (AI Agent -> Python / LLM) from the public graph."
+        keywords_all: ["Python", "LLM"]
+      - id: maps_practice_project
+        points: 6
+        criterion: "Links the skill gap directly to a concrete practice project."
+        keywords_any: ["langgraph-agent-starter", "项目"]
+      - id: penalty_ignores_backend_background
+        points: -6
+        criterion: "Treats the user as a complete beginner who must learn basic programming from scratch."
+        negative_keywords_any: ["从零学打字", "先学安装电脑"]

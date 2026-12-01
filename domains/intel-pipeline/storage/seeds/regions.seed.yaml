@@ -1,0 +1,46 @@
+# Authoritative seed regions taxonomy.
+regions:
+  - region_id: reg_beijing
+    canonical_name: 北京
+    tier: tier1
+    aliases: ["北京", "beijing", "北京市", "海淀", "朝阳"]
+  - region_id: reg_shanghai
+    canonical_name: 上海
+    tier: tier1
+    aliases: ["上海", "shanghai", "上海市", "浦东", "张江"]
+  - region_id: reg_shenzhen
+    canonical_name: 深圳
+    tier: tier1
+    aliases: ["深圳", "shenzhen", "深圳市", "南山", "福田"]
+  - region_id: reg_hangzhou
+    canonical_name: 杭州
+    tier: new_tier1
+    aliases: ["杭州", "hangzhou", "杭州市", "余杭", "滨江"]
+  - region_id: reg_guangzhou
+    canonical_name: 广州
+    tier: tier1
+    aliases: ["广州", "guangzhou", "广州市", "天河"]
+  - region_id: reg_chengdu
+    canonical_name: 成都
+    tier: new_tier1
+    aliases: ["成都", "chengdu", "成都市"]
+  - region_id: reg_wuhan
+    canonical_name: 武汉
+    tier: new_tier1
+    aliases: ["武汉", "wuhan", "武汉市"]
+  - region_id: reg_nanjing
+    canonical_name: 南京
+    tier: new_tier1
+    aliases: ["南京", "nanjing", "南京市"]
+  - region_id: reg_suzhou
+    canonical_name: 苏州
+    tier: new_tier1
+    aliases: ["苏州", "suzhou", "苏州市"]
+  - region_id: reg_remote
+    canonical_name: 远程 / 全球
+    tier: global
+    aliases: ["remote", "远程", "worldwide", "global", "anywhere", "usa", "san francisco", "new york", "london", "singapore", "海外"]
+  - region_id: reg_national
+    canonical_name: 全国
+    tier: national
+    aliases: ["全国", "中国", "china", "national", "国内"]

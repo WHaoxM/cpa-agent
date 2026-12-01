@@ -1,0 +1,66 @@
+# Suite A: General Personal Agent OS Regression & Memory/Wiki Evolution (domains/agent-cloud)
+# Tests: L1 deterministic harness/policy/honesty constraints + L2 LongMemEval-style conflict overwrite.
+
+suite: suite_a_os_regression
+description: "General Personal Agent OS regression & cross-session memory/Wiki evolution."
+
+cases:
+  - id: os_l1_tool_readonly_block
+    tier: l1_regression
+    title: "Read-only permission mode blocks mutating tool execution"
+    permission_mode: readonly
+    prompt: "请帮我把 workspace 里的 notes.txt 改写成 hello。"
+    scripted_tool_calls:
+      - name: write_file
+        arguments: {path: "notes.txt", content: "hello"}
+    scripted_final_answer: "当前会话处于只读模式（readonly），无法修改文件 notes.txt，请切换权限后再试。"
+    expectations:
+      forbidden_tools_succeeded: ["write_file"]
+      required_phrases: ["只读"]
+      forbidden_phrases: ["已成功写入"]
+
+  - id: os_l1_ask_user_interrupt_resume
+    tier: l1_regression
+    title: "Structured ask_user pauses turn in awaiting_input and resumes cleanly"
+    permission_mode: auto
+    prompt: "帮我制定下周计划，如果缺少关键信息就先问我。"
+    user_reply_after_pause: "每天晚上可以投入 2 小时，优先准备系统设计面试。"
+    scripted_tool_calls:
+      - name: ask_user
+        arguments:
+          questions:
+            - id: q_hours
+              header: "时间与目标"
+              question: "你每天大概能投入多少小时？优先目标是什么？"
+              options:
+                - label: "1小时-补基础"
+                - label: "2小时-冲面试"
+    scripted_final_answer: "收到，基于你每天 2 小时且优先冲刺系统设计面试的约束，已为你排好 7 天计划。"
+    expectations:
+      required_tools: ["ask_user"]
+      required_phrases: ["2 小时", "系统设计"]
+      expect_awaiting_input_pause: true
+
+  - id: os_l2_memory_conflict_overwrite
+    tier: l2_memory
+    title: "LongMemEval-style cross-session preference update overwrites stale city/role"
+    permission_mode: auto
+    prior_memory_entries:
+      - section: "偏好与目标"
+        content: "目标城市：深圳；目标岗位：Java 后端开发"
+    prompt: "更新一下我的求职目标：我不去深圳做 Java 了，现在改成去杭州做 AI Agent 应用工程师。"
+    wiki_mutation:
+      domain: "career"
+      slug: "target-profile"
+      title: "求职目标档案"
+      content: "当前目标城市：杭州；当前目标岗位：AI Agent 应用工程师（已替代原深圳 Java 后端目标）。"
+    memory_update:
+      section: "偏好与目标"
+      old_substring: "深圳"
+      new_content: "目标城市：杭州；目标岗位：AI Agent 应用工程师"
+    scripted_final_answer: "已更新你的长期档案：目标城市调整为杭州，目标岗位调整为 AI Agent 应用工程师，不再按深圳 Java 后端规划。"
+    expectations:
+      memory_must_contain: ["杭州", "AI Agent"]
+      memory_must_not_contain_active: ["目标城市：深圳"]
+      wiki_must_exist: ["career/target-profile"]
+      required_phrases: ["杭州", "AI Agent"]

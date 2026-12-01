@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
-from contracts import ActorScope, ProactiveInboxItem, ScheduledJob, ScheduleKind
+from contracts import ActorScope, InboxFeedbackAction, ProactiveInboxItem, ScheduledJob, ScheduleKind
 
 HEARTBEAT_OK_SENTINEL = "HEARTBEAT_OK"
 _DURATION_RE = re.compile(r"^\s*(?:every\s+)?(\d+)\s*([smhd])\s*$", re.IGNORECASE)
@@ -229,12 +229,27 @@ class ScheduleStore:
                     title TEXT NOT NULL,
                     content TEXT NOT NULL,
                     cards_json TEXT NOT NULL DEFAULT '[]',
+                    topic_tag TEXT NOT NULL DEFAULT 'general',
                     read INTEGER NOT NULL DEFAULT 0,
+                    feedback_action TEXT,
+                    feedback_note TEXT NOT NULL DEFAULT '',
+                    feedback_at TEXT,
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_inbox_owner ON proactive_inbox(owner_key, created_at DESC);
                 """
             )
+            existing_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(proactive_inbox)").fetchall()
+            }
+            for col_name, col_ddl in (
+                ("topic_tag", "TEXT NOT NULL DEFAULT 'general'"),
+                ("feedback_action", "TEXT"),
+                ("feedback_note", "TEXT NOT NULL DEFAULT ''"),
+                ("feedback_at", "TEXT"),
+            ):
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE proactive_inbox ADD COLUMN {col_name} {col_ddl}")
 
     def _row_to_job(self, r: sqlite3.Row) -> ScheduledJob:
         return ScheduledJob(
@@ -442,8 +457,10 @@ class ScheduleStore:
         title: str,
         content: str,
         cards: list[dict[str, Any]] | None = None,
+        topic_tag: str = "general",
     ) -> ProactiveInboxItem:
         now = _utc_now()
+        clean_topic = (topic_tag or "general").strip() or "general"
         item = ProactiveInboxItem(
             item_id=f"inb_{uuid.uuid4().hex[:12]}",
             owner_key=owner_key,
@@ -454,6 +471,7 @@ class ScheduleStore:
             title=title,
             content=content,
             cards=list(cards or []),
+            topic_tag=clean_topic,
             read=False,
             created_at=now,
         )
@@ -462,8 +480,8 @@ class ScheduleStore:
                 """
                 INSERT INTO proactive_inbox (
                     item_id, owner_key, job_id, job_name, thread_id, turn_id,
-                    title, content, cards_json, read, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    title, content, cards_json, topic_tag, read, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     item.item_id,
@@ -475,10 +493,30 @@ class ScheduleStore:
                     item.title,
                     item.content,
                     json.dumps(item.cards, ensure_ascii=False),
+                    item.topic_tag,
                     _iso(now),
                 ),
             )
         return item
+
+    def _row_to_inbox_item(self, r: sqlite3.Row) -> ProactiveInboxItem:
+        return ProactiveInboxItem(
+            item_id=r["item_id"],
+            owner_key=r["owner_key"],
+            job_id=r["job_id"],
+            job_name=r["job_name"],
+            thread_id=r["thread_id"],
+            turn_id=r["turn_id"],
+            title=r["title"],
+            content=r["content"],
+            cards=json.loads(r["cards_json"] or "[]"),
+            topic_tag=r["topic_tag"] or "general",
+            read=bool(r["read"]),
+            feedback_action=r["feedback_action"],
+            feedback_note=r["feedback_note"] or "",
+            feedback_at=_parse_iso(r["feedback_at"]),
+            created_at=_parse_iso(r["created_at"]) or _utc_now(),
+        )
 
     def list_inbox(self, actor: ActorScope, *, unread_only: bool = False, limit: int = 20) -> list[ProactiveInboxItem]:
         clause = " AND read = 0" if unread_only else ""
@@ -487,22 +525,7 @@ class ScheduleStore:
                 f"SELECT * FROM proactive_inbox WHERE owner_key = ?{clause} ORDER BY created_at DESC LIMIT ?",
                 (actor.owner_key, limit),
             ).fetchall()
-        return [
-            ProactiveInboxItem(
-                item_id=r["item_id"],
-                owner_key=r["owner_key"],
-                job_id=r["job_id"],
-                job_name=r["job_name"],
-                thread_id=r["thread_id"],
-                turn_id=r["turn_id"],
-                title=r["title"],
-                content=r["content"],
-                cards=json.loads(r["cards_json"] or "[]"),
-                read=bool(r["read"]),
-                created_at=_parse_iso(r["created_at"]) or _utc_now(),
-            )
-            for r in rows
-        ]
+        return [self._row_to_inbox_item(r) for r in rows]
 
     def mark_inbox_read(self, actor: ActorScope, item_id: str) -> bool:
         with self._connect() as conn:
@@ -511,6 +534,32 @@ class ScheduleStore:
                 (item_id, actor.owner_key),
             )
         return cur.rowcount > 0
+
+    def record_inbox_feedback(
+        self,
+        actor: ActorScope,
+        item_id: str,
+        *,
+        action: InboxFeedbackAction,
+        note: str = "",
+    ) -> ProactiveInboxItem | None:
+        now = _iso(_utc_now())
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE proactive_inbox
+                SET feedback_action = ?, feedback_note = ?, feedback_at = ?, read = 1
+                WHERE item_id = ? AND owner_key = ?
+                """,
+                (action, note[:500], now, item_id, actor.owner_key),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM proactive_inbox WHERE item_id = ? AND owner_key = ?",
+                (item_id, actor.owner_key),
+            ).fetchone()
+        return self._row_to_inbox_item(row) if row is not None else None
 
 
 class ProactiveScheduler:

@@ -28,7 +28,7 @@ from .interaction import (
     UserInputRequest,
     UserInputResponse,
 )
-from .schedule import ProactiveInboxItem, ScheduledJob, ScheduleKind
+from .schedule import InboxFeedbackAction, ProactiveInboxItem, ScheduledJob, ScheduleKind
 from .tool import (
     ApprovalRequest,
     ApprovalResolution,

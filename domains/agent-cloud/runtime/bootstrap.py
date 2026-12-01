@@ -16,7 +16,14 @@ from services.skills import SkillRegistry
 from services.storage import SQLiteThreadStore, ThreadStore
 from services.tools import MCPGateway, ToolRegistry, load_mcp_configs_from_file, register_builtin_tools
 
-from .extensions import RepeatToolGuardPlugin, TodoPlugin, WorkspacePlugin
+from .extensions import (
+    AsyncClipExtension,
+    EvidenceCardGuardPlugin,
+    InboxRankerExtension,
+    RepeatToolGuardPlugin,
+    TodoPlugin,
+    WorkspacePlugin,
+)
 from .profiles import AgentProfile, default_personal_assistant_profile, default_subagent_profile
 
 
@@ -52,6 +59,8 @@ class AgentCloudRuntime:
         reflector: MemoryReflector | None = None,
         enable_scheduler: bool = True,
         scheduler_poll_seconds: float = 15.0,
+        inbox_ranker: InboxRankerExtension | None = None,
+        async_clip: AsyncClipExtension | None = None,
     ) -> None:
         self.model = model
         self.store = store
@@ -61,6 +70,8 @@ class AgentCloudRuntime:
         self.documents = documents
         self.attachments = attachments
         self.schedules = schedules
+        self.inbox_ranker = inbox_ranker
+        self.async_clip = async_clip
         self.vision_model = vision_model
         self.reflector = reflector
         self._enable_scheduler = enable_scheduler
@@ -210,13 +221,23 @@ class AgentCloudRuntime:
         resolved_gov = governance or GovernancePolicy()
 
         plugin_host = PluginHost()
-        # Built-in optional runtime extensions mounted above the kernel.
+        # Built-in optional runtime extensions mounted above the microkernel.
         plugin_host.mount(RepeatToolGuardPlugin())
+        plugin_host.mount(EvidenceCardGuardPlugin())
         plugin_host.mount(TodoPlugin(store=resolved_store, registry=tools))
         if workspace_root is not None:
             plugin_host.mount(WorkspacePlugin(root_dir=workspace_root, registry=tools))
         for extra_plugin in plugins or []:
             plugin_host.mount(extra_plugin)
+
+        ext_db = root / "runtime_extensions.sqlite3"
+        inbox_ranker = InboxRankerExtension(db_path=ext_db, schedules=schedules)
+        async_clip = AsyncClipExtension(
+            db_path=ext_db,
+            documents=documents,
+            wiki=wiki,
+            schedules=schedules,
+        )
 
         return cls(
             model=resolved_model,
@@ -239,6 +260,8 @@ class AgentCloudRuntime:
             reflector=reflector,
             enable_scheduler=enable_scheduler,
             scheduler_poll_seconds=scheduler_poll_seconds,
+            inbox_ranker=inbox_ranker,
+            async_clip=async_clip,
         )
 
     def resolve_system_prompt(self, app_id: str) -> str:
@@ -296,6 +319,8 @@ class AgentCloudRuntime:
 
     async def close(self) -> None:
         await self.scheduler.stop()
+        if self.async_clip is not None:
+            await self.async_clip.drain()
         if self.reflector is not None:
             await self.reflector.drain()
         await self.mcp_gateway.close()
