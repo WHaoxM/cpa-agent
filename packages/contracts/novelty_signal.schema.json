@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cpa-agent.local/schemas/novelty_signal.schema.json",
+  "title": "CPANoveltySignal",
+  "description": "High-information-gain market/viewpoint shift event emitted by intel-pipeline novelty_detector.",
+  "type": "object",
+  "required": ["signal_id", "topic_tag", "novelty_score", "sentiment", "fact_with_sample", "sample_count"],
+  "properties": {
+    "signal_id": { "type": "string", "minLength": 1 },
+    "topic_tag": { "type": "string", "minLength": 1 },
+    "novelty_score": { "type": "number", "minimum": 0 },
+    "shift_type": { "type": "string", "enum": ["trend_surge", "belief_conflict", "campus_event"] },
+    "sentiment": { "type": "string", "enum": ["positive", "neutral", "caution"] },
+    "related_skills": { "type": "array", "items": { "type": "string" } },
+    "related_roles": { "type": "array", "items": { "type": "string" } },
+    "fact_with_sample": { "type": "string", "minLength": 1 },
+    "nuance_and_limits": { "type": "string" },
+    "sample_count": { "type": "integer", "minimum": 0 },
+    "source_refs": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": true
+}

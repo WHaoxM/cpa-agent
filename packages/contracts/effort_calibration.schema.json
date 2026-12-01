@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cpa-agent.local/schemas/effort_calibration.schema.json",
+  "title": "CPAEmpiricalEffortCalibration",
+  "description": "AI-era empirically calibrated time budget & transition effort contract.",
+  "type": "object",
+  "required": [
+    "target_id",
+    "calibration_status",
+    "ai_era_hours_p25",
+    "ai_era_hours_p50",
+    "ai_era_hours_p75",
+    "calendar_days_p50",
+    "sample_count",
+    "weekly_hours_assumed",
+    "personal_velocity_alpha"
+  ],
+  "properties": {
+    "target_id": { "type": "string", "minLength": 1 },
+    "calibration_status": {
+      "type": "string",
+      "enum": ["calibrated", "insufficient_empirical_data"]
+    },
+    "ai_era_tag": { "type": "string" },
+    "ai_era_hours_p25": { "type": "number", "minimum": 0 },
+    "ai_era_hours_p50": { "type": "number", "minimum": 0 },
+    "ai_era_hours_p75": { "type": "number", "minimum": 0 },
+    "migration_discount_gamma": { "type": "number", "minimum": 0.2, "maximum": 2.0 },
+    "weekly_hours_assumed": { "type": "number", "exclusiveMinimum": 0 },
+    "personal_velocity_alpha": { "type": "number", "exclusiveMinimum": 0 },
+    "calendar_days_p25": { "type": "number", "minimum": 0 },
+    "calendar_days_p50": { "type": "number", "minimum": 0 },
+    "calendar_days_p75": { "type": "number", "minimum": 0 },
+    "sample_count": { "type": "integer", "minimum": 0 },
+    "provenance": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": true
+}

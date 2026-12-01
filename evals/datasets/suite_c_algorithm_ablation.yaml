@@ -1,0 +1,26 @@
+# Suite C: Algorithm Ablation Suite (Hardcoded Baseline vs Empirical + Graph + Comfort-Flow Algorithms)
+suite_id: suite_c_algorithm_ablation
+version: "1.0"
+cases:
+  - case_id: c1_empirical_time_budget_realism
+    description: "Verify AI-era empirical calibration produces realistic student calendar days for 8h/week vs naive full-time LLM guess."
+    weekly_hours: 8.0
+    sample_hours: [10.0, 14.0, 16.0, 18.0, 22.0, 24.0]
+    ppr_reachability: 0.36
+    personal_velocity_alpha: 0.90
+    expected_min_days_p50: 10.0
+    expected_max_days_p50: 20.0
+
+  - case_id: c2_novelty_anti_anxiety_exemption
+    description: "High-hype off-target trend must produce a calm reassure_and_watch card rather than FOMO alarm."
+    topic_tag: "ebpf_kernel_hype"
+    novelty_score: 3.5
+    user_skills: ["python", "fastapi", "mysql"]
+    target_roles: ["backend"]
+    expected_impact: "reassure_and_watch"
+
+  - case_id: c3_parallel_dag_ttft_advantage
+    description: "Parallel Task-DAG superstep must stream fast evidence card before slow sibling node finishes."
+    fast_node_ms: 30
+    slow_node_ms: 120
+    expected_speedup_over_serial: true

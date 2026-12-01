@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cpa-agent.local/schemas/dag_stream_event.schema.json",
+  "title": "AgentCloudDAGStreamEvent",
+  "description": "Progressive SSE event emitted by agent-cloud L3 Task-DAG parallel orchestrator.",
+  "type": "object",
+  "required": ["event_type", "superstep", "node_id", "timestamp"],
+  "properties": {
+    "event_type": {
+      "type": "string",
+      "enum": ["dag.superstep.started", "dag.node.started", "dag.node.completed", "dag.node.skipped", "dag.ui.card"]
+    },
+    "superstep": { "type": "integer", "minimum": 0 },
+    "node_id": { "type": "string", "minLength": 1 },
+    "elapsed_ms": { "type": "number", "minimum": 0 },
+    "payload": { "type": "object" },
+    "timestamp": { "type": "string" }
+  },
+  "additionalProperties": true
+}

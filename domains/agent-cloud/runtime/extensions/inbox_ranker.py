@@ -64,11 +64,18 @@ class InboxRankerExtension:
                     weight REAL NOT NULL DEFAULT 1.0,
                     depth_level INTEGER NOT NULL DEFAULT 1,
                     muted_until TEXT,
+                    bandit_alpha REAL NOT NULL DEFAULT 2.0,
+                    bandit_beta REAL NOT NULL DEFAULT 2.0,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (owner_key, topic_tag)
                 )
                 """
             )
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(runtime_inbox_topic_weights)").fetchall()}
+            if "bandit_alpha" not in cols:
+                conn.execute("ALTER TABLE runtime_inbox_topic_weights ADD COLUMN bandit_alpha REAL NOT NULL DEFAULT 2.0")
+            if "bandit_beta" not in cols:
+                conn.execute("ALTER TABLE runtime_inbox_topic_weights ADD COLUMN bandit_beta REAL NOT NULL DEFAULT 2.0")
 
     def apply_feedback(
         self,
@@ -78,7 +85,7 @@ class InboxRankerExtension:
         action: InboxFeedbackAction,
         note: str = "",
     ) -> dict[str, Any] | None:
-        """Record feedback in ScheduleStore and update runtime topic weight / depth / mute state."""
+        """Record feedback in ScheduleStore and update runtime topic weight / Beta-Bandit / depth / mute state."""
         updated = self._schedules.record_inbox_feedback(actor, item_id, action=action, note=note)
         if updated is None:
             return None
@@ -93,31 +100,39 @@ class InboxRankerExtension:
             weight = float(row["weight"]) if row else 1.0
             depth = int(row["depth_level"]) if row else 1
             muted_until = _parse_iso(row["muted_until"]) if row else None
+            b_alpha = float(row["bandit_alpha"]) if row else 2.0
+            b_beta = float(row["bandit_beta"]) if row else 2.0
 
             if action == "useful":
                 weight = min(3.0, round(weight + 0.2, 3))
+                b_alpha += 1.0
                 muted_until = None
             elif action == "too_shallow":
                 depth = min(5, depth + 1)
                 weight = min(3.0, round(weight + 0.1, 3))
+                b_alpha += 0.5
             elif action == "dismiss":
                 weight = max(0.2, round(weight - 0.25, 3))
+                b_beta += 1.0
             elif action == "mute":
                 weight = max(0.1, round(weight - 0.5, 3))
+                b_beta += 2.0
                 muted_until = now + timedelta(days=14)
 
             conn.execute(
                 """
                 INSERT INTO runtime_inbox_topic_weights
-                    (owner_key, topic_tag, weight, depth_level, muted_until, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (owner_key, topic_tag, weight, depth_level, muted_until, bandit_alpha, bandit_beta, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(owner_key, topic_tag) DO UPDATE SET
                     weight = excluded.weight,
                     depth_level = excluded.depth_level,
                     muted_until = excluded.muted_until,
+                    bandit_alpha = excluded.bandit_alpha,
+                    bandit_beta = excluded.bandit_beta,
                     updated_at = excluded.updated_at
                 """,
-                (actor.owner_key, topic, weight, depth, _iso(muted_until), _iso(now)),
+                (actor.owner_key, topic, weight, depth, _iso(muted_until), b_alpha, b_beta, _iso(now)),
             )
 
         return {
@@ -127,6 +142,7 @@ class InboxRankerExtension:
                 "weight": weight,
                 "depth_level": depth,
                 "muted_until": _iso(muted_until),
+                "bandit_mean": round(b_alpha / (b_alpha + b_beta), 4),
             },
         }
 
@@ -141,6 +157,8 @@ class InboxRankerExtension:
                 "weight": float(r["weight"]),
                 "depth_level": int(r["depth_level"]),
                 "muted_until": r["muted_until"],
+                "bandit_alpha": float(r["bandit_alpha"]),
+                "bandit_beta": float(r["bandit_beta"]),
             }
             for r in rows
         }
@@ -152,8 +170,11 @@ class InboxRankerExtension:
         limit: int | None = None,
         unread_only: bool = True,
         now: datetime | None = None,
+        mmr_lambda: float = 0.72,
     ) -> list[dict[str, Any]]:
-        """Deterministic multi-factor Today card ranking with mute filtering and daily Top-N cap."""
+        """Beta-Bernoulli Bandit + MMR diverse Today card ranking with mute filtering and daily Top-N cap."""
+        from .comfort_gate import select_mmr_diverse_top_k
+
         ref_now = now or _utc_now()
         cap = limit or self._default_daily_cap
         items: list[ProactiveInboxItem] = self._schedules.list_inbox(
@@ -161,12 +182,16 @@ class InboxRankerExtension:
         )
         prefs = self.get_topic_preferences(actor)
 
-        scored: list[tuple[float, ProactiveInboxItem, dict[str, Any]]] = []
-        topic_seen: dict[str, int] = {}
-
+        candidates: list[tuple[float, dict[str, Any]]] = []
         for item in items:
             topic = (item.topic_tag or "general").strip().lower()
-            pref = prefs.get(topic) or {"weight": 1.0, "depth_level": 1, "muted_until": None}
+            pref = prefs.get(topic) or {
+                "weight": 1.0,
+                "depth_level": 1,
+                "muted_until": None,
+                "bandit_alpha": 2.0,
+                "bandit_beta": 2.0,
+            }
             muted_until = _parse_iso(pref["muted_until"])
             if muted_until is not None and muted_until > ref_now:
                 continue
@@ -174,18 +199,19 @@ class InboxRankerExtension:
             age_hours = max(0.0, (ref_now - item.created_at).total_seconds() / 3600.0)
             freshness = math.pow(0.5, age_hours / 36.0)
             urgency = 1.2 if any(k in item.title.lower() for k in ("deadline", "截止", "面试", "秋招", "alert")) else 1.0
-            fatigue = 0.25 * topic_seen.get(topic, 0)
-            topic_seen[topic] = topic_seen.get(topic, 0) + 1
+            a = float(pref.get("bandit_alpha", 2.0))
+            b = float(pref.get("bandit_beta", 2.0))
+            bandit_mean = a / (a + b)
+            ucb_bonus = min(0.25, math.sqrt(0.5 / max(1.0, a + b)))
+            pref_signal = 0.5 * float(pref["weight"]) + 1.0 * (bandit_mean + ucb_bonus)
 
-            score = round(0.45 * urgency + 0.35 * float(pref["weight"]) + 0.30 * freshness - fatigue, 4)
-            scored.append((score, item, pref))
-
-        scored.sort(key=lambda t: t[0], reverse=True)
-        return [
-            {
+            score = round(0.40 * urgency + 0.35 * pref_signal + 0.25 * freshness, 4)
+            dumped = {
                 "rank_score": score,
-                "depth_level": pref["depth_level"],
+                "depth_level": int(pref["depth_level"]),
                 **item.model_dump(mode="json"),
             }
-            for score, item, pref in scored[:cap]
-        ]
+            candidates.append((score, dumped))
+
+        candidates.sort(key=lambda t: t[0], reverse=True)
+        return select_mmr_diverse_top_k(candidates, k=cap, mmr_lambda=mmr_lambda)
