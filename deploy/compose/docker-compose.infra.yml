@@ -1,0 +1,81 @@
+# Unified stateful infrastructure & optional sidecars for CPA-Agent Monorepo.
+# Usage:
+#   Core infra only (MySQL 13306 + Neo4j 17687 + Redis 16379):
+#     docker compose -f deploy/compose/docker-compose.infra.yml up -d
+#   With intel collector sidecars (RSSHub + TrendRadar MCP):
+#     docker compose -f deploy/compose/docker-compose.infra.yml --profile sidecars up -d
+#   With observability trace flywheel (Langfuse):
+#     docker compose -f deploy/compose/docker-compose.infra.yml --profile observability up -d
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: cpa-infra-mysql
+    restart: unless-stopped
+    ports:
+      - "13306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-cpa_dev_root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-cpa_agent}
+    volumes:
+      - cpa_mysql_data:/var/lib/mysql
+      - ../migrations/mysql:/docker-entrypoint-initdb.d:ro
+
+  neo4j:
+    image: neo4j:5.20-community
+    container_name: cpa-infra-neo4j
+    restart: unless-stopped
+    ports:
+      - "17474:7474"
+      - "17687:7687"
+    environment:
+      NEO4J_AUTH: ${NEO4J_AUTH:-neo4j/cpa_dev_neo4j}
+    volumes:
+      - cpa_neo4j_data:/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: cpa-infra-redis
+    restart: unless-stopped
+    ports:
+      - "16379:6379"
+    volumes:
+      - cpa_redis_data:/data
+
+  rsshub:
+    image: diygod/rsshub:latest
+    container_name: cpa-sidecar-rsshub
+    profiles: ["sidecars"]
+    restart: unless-stopped
+    ports:
+      - "1200:1200"
+    environment:
+      NODE_ENV: production
+      CACHE_TYPE: memory
+
+  trendradar-mcp:
+    image: wantcat/trendradar-mcp:latest
+    container_name: cpa-sidecar-trendradar
+    profiles: ["sidecars"]
+    restart: unless-stopped
+    ports:
+      - "3333:3333"
+    environment:
+      TZ: Asia/Shanghai
+
+  langfuse:
+    image: langfuse/langfuse:2
+    container_name: cpa-obs-langfuse
+    profiles: ["observability"]
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NEXTAUTH_URL: ${LANGFUSE_HOST:-http://127.0.0.1:3000}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-change_me_in_prod}
+      SALT: ${LANGFUSE_SALT:-change_me_salt}
+
+volumes:
+  cpa_mysql_data:
+  cpa_neo4j_data:
+  cpa_redis_data:

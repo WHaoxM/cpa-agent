@@ -24,7 +24,12 @@ from .extensions import (
     TodoPlugin,
     WorkspacePlugin,
 )
-from .profiles import AgentProfile, default_personal_assistant_profile, default_subagent_profile
+from .profiles import (
+    AgentProfile,
+    default_personal_assistant_profile,
+    default_subagent_profile,
+    load_profile_from_yaml,
+)
 
 
 def default_agent_cloud_home() -> Path:
@@ -129,6 +134,7 @@ class AgentCloudRuntime:
         plugins: list[Plugin] | None = None,
         workspace_root: str | Path | None = None,
         mcp_config_path: str | Path | None = None,
+        profile_path: str | Path | None = None,
         external_memory: ExternalMemoryProvider | None = None,
         enable_model_retry: bool = True,
         enable_background_reflection: bool | None = None,
@@ -182,7 +188,13 @@ class AgentCloudRuntime:
             enabled=reflect_enabled,
         )
 
-        profile_list = list(profiles) if profiles else [default_personal_assistant_profile()]
+        resolved_profile_path = profile_path or os.getenv("AGENT_CLOUD_PROFILE_PATH") or None
+        if profiles:
+            profile_list = list(profiles)
+        elif resolved_profile_path:
+            profile_list = [load_profile_from_yaml(resolved_profile_path)]
+        else:
+            profile_list = [default_personal_assistant_profile()]
         if mcp_config_path:
             extra_mcp = load_mcp_configs_from_file(mcp_config_path)
             profile_list[0].mcp_servers.extend(extra_mcp)
