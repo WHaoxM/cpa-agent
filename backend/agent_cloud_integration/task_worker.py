@@ -46,57 +46,89 @@ def document_source(snapshot, *, student_id, session_id, run_id, mysql):
     if (context.get("active_run_id") != run_id
             or context.get("revision") != (snapshot.get("task_context_version") or 0) + 1):
         return None
-    ids = [r["file_id"] for r in context.get("focus") or [] if r.get("file_id")]
-    if len(ids) != 1:
+    ids = tuple(r.get("file_id") for r in context.get("focus") or [])
+    if not 1 <= len(ids) <= 8 or not all(ids) or len(set(ids)) != len(ids):
         return None
-    file = get_agent_file_service().get(ids[0])
-    if (file and file["student_id"] == student_id
-            and file["session_id"] == session_id
-            and file["status"] == "ready"
-            and str(file["filename"]).lower().endswith(".txt")
-            and type(file["size_bytes"]) is int and 0 < file["size_bytes"] <= DOCUMENT_MAX_SOURCE_BYTES):
-        return ids[0]
-    return None
+    store = get_agent_file_service()
+    total = 0
+    for fid in ids:
+        file = store._load_file(fid)
+        if (not file or file["student_id"] != student_id or file["session_id"] != session_id
+                or file["status"] != "ready" or not str(file["filename"]).lower().endswith(".txt")
+                or type(file["size_bytes"]) is not int or file["size_bytes"] < 1):
+            return None
+        total += file["size_bytes"]
+    return ids if total <= DOCUMENT_MAX_SOURCE_BYTES else None
 
 
 def validate_document_checkpoint(checkpoint, grant):
     """A bounded host-only read receipt and the already billed routing call."""
-    if (not isinstance(checkpoint, dict) or set(checkpoint) != {"version", "result", "lead_usage"}
-            or type(checkpoint["version"]) is not int or checkpoint["version"] != 1
+    if (not isinstance(checkpoint, dict) or set(checkpoint) != {"version", "result", "lead_usage", "window_ids"}
+            or type(checkpoint["version"]) is not int or checkpoint["version"] != 2
             or "document_sha256" not in grant):
         raise ValueError("invalid document checkpoint")
     result, usage = checkpoint["result"], checkpoint["lead_usage"]
     if (not isinstance(result, dict) or set(result) != {
             "agent", "goal_summary", "compared_roles", "document_action", "state", "files",
             "evidence_summary", "continuation", "document_reads", "discussion_context"}
-            or result["agent"] != "resume_preparation" or result["state"] != "discussing"
-            or result["document_action"] not in ("discuss", "continue", "restart")
-            or result["continuation"] != []):
+            or result["agent"] != "resume_preparation"
+            or result["document_action"] not in ("discuss", "continue", "restart")):
         raise ValueError("invalid document evidence projection")
     rows = [result[k] for k in ("files", "document_reads", "evidence_summary")]
-    if not all(isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict) for items in rows):
+    if not all(isinstance(items, list) and 1 <= len(items) <= 8
+               and all(isinstance(row, dict) for row in items) for items in rows):
         raise ValueError("invalid document coverage")
-    file, read, evidence = (items[0] for items in rows)
-    if (set(file) != {"file_id", "name"} or not re.fullmatch(r"file_[A-Za-z0-9]+", str(file["file_id"]))
-            or not isinstance(file["name"], str) or not file["name"].lower().endswith(".txt")
-            or set(read) != {"file_id", "version", "window_start", "next_offset", "complete"}
-            or read["file_id"] != file["file_id"] or not re.fullmatch(r"[a-f0-9]{64}", str(read["version"]))
-            or read["window_start"] != 0 or read["complete"] is not True
-            or type(read["next_offset"]) is not int or not 1 <= read["next_offset"] <= 4000
-            or evidence != {"name": file["name"], "status": "read", "coverage": "本次全文",
-                            "provenance": "student_submitted_unverified"}):
+    files, reads, evidence = rows
+    if any(set(f) != {"file_id", "name"} or not re.fullmatch(r"file_[A-Za-z0-9]+", str(f["file_id"]))
+           or not isinstance(f["name"], str) or not f["name"].lower().endswith(".txt") for f in files):
+        raise ValueError("invalid document focus")
+    ids = [f["file_id"] for f in files]
+    names = {f["file_id"]: f["name"] for f in files}
+    windows = checkpoint["window_ids"]
+    if (len(ids) != len(set(ids)) or len(reads) != len(ids) or not isinstance(windows, list)
+            or not windows or len(windows) != len(evidence)
+            or windows != [fid for fid in ids if fid in windows]):
+        raise ValueError("invalid current document windows")
+    for fid, read in zip(ids, reads):
+        if (set(read) != {"file_id", "version", "window_start", "next_offset", "complete"}
+                or read["file_id"] != fid or not re.fullmatch(r"[a-f0-9]{64}", str(read["version"]))
+                or type(read["window_start"]) is not int or type(read["next_offset"]) is not int
+                or not 0 <= read["window_start"] < read["next_offset"] <= DOCUMENT_MAX_SOURCE_BYTES
+                or read["next_offset"] - read["window_start"] > max(400, 4000 // len(ids))
+                or type(read["complete"]) is not bool or (fid not in windows and not read["complete"])):
+            raise ValueError("invalid document cursor")
+    remaining = [{k: r[k] for k in ("file_id", "version", "next_offset")}
+                 for r in reads if not r["complete"]]
+    if result["continuation"] != remaining:
+        raise ValueError("invalid continuation positions")
+    labels = {"read": "本次全文", "partial": "本次读取的正文片段"}
+    for fid, item in zip(windows, evidence):
+        status = item.get("status")
+        if not isinstance(status, str) or status not in labels or item != {
+            "name": names[fid], "status": status, "coverage": labels[status],
+            "provenance": "student_submitted_unverified",
+        }:
+            raise ValueError("invalid document evidence label")
+    partial = bool(remaining or any(r["status"] == "partial" for r in evidence))
+    if result["state"] != ("partial" if partial else "discussing"):
         raise ValueError("invalid document read proof")
     if (not isinstance(usage, dict) or usage.get("status") != "observed"
-            or usage.get("call_count") != 1 or not isinstance(usage.get("calls"), list)
-            or len(usage["calls"]) != 1 or not isinstance(usage["calls"][0], dict)
-            or not isinstance(usage["calls"][0].get("usage"), dict)):
+            or type(usage.get("call_count")) is not int or usage["call_count"] not in (0, 1)
+            or not isinstance(usage.get("calls"), list) or len(usage["calls"]) != usage["call_count"]):
         raise ValueError("document lead usage unverified")
-    tokens = usage["calls"][0]["usage"]
-    if (set(tokens) != {"prompt_tokens", "completion_tokens", "total_tokens"}
-            or any(type(value) is not int or value < 0 for value in tokens.values())
-            or tokens["total_tokens"] < tokens["prompt_tokens"] + tokens["completion_tokens"]
-            or tokens["total_tokens"] != usage.get("reported_total_tokens")
-            or tokens["total_tokens"] + grant["total"] != usage.get("turn_token_cap")):
+    lead_total = 0
+    if usage["calls"]:
+        call = usage["calls"][0]
+        tokens = call.get("usage") if isinstance(call, dict) else None
+        if (not isinstance(tokens, dict) or set(tokens) != {"prompt_tokens", "completion_tokens", "total_tokens"}
+                or any(type(value) is not int or value < 0 for value in tokens.values())
+                or tokens["total_tokens"] < tokens["prompt_tokens"] + tokens["completion_tokens"]):
+            raise ValueError("invalid document lead tokens")
+        lead_total = tokens["total_tokens"]
+    elif result["document_action"] != "continue" or usage.get("reason") != "bound_document_continuation":
+        raise ValueError("document preparation is not a verified model-free route")
+    if (lead_total != usage.get("reported_total_tokens")
+            or lead_total + grant["total"] != usage.get("turn_token_cap")):
         raise ValueError("document grant does not match original usage")
     discussion = result["discussion_context"]
     if (not isinstance(discussion, dict)
@@ -107,34 +139,60 @@ def validate_document_checkpoint(checkpoint, grant):
 
 
 def document_checkpoint_is_current(checkpoint, snapshot, *, student_id, session_id, run_id, mysql):
-    from app.services.agent_runtime.media.document_access import assert_document_access, read_window
+    from app.services.agent_runtime.media.document_access import _full_text, assert_document_access, read_window
     from app.services.agent_runtime.media.file_store import get_agent_file_service
-    from app.services.agent_runtime.student_task import _student_discussion, document_read_version
-    from app.services.agent_runtime.task_context import digest
+    from app.services.agent_runtime.student_task import (
+        _student_discussion, document_read_version, focused_document_continuation,
+    )
+    from app.services.agent_runtime.task_context import TaskContextStore, digest
 
     result = checkpoint["result"]
-    proof = result["document_reads"][0]
-    fid = document_source(snapshot, student_id=student_id, session_id=session_id, run_id=run_id, mysql=mysql)
-    if fid != proof["file_id"]:
+    ids = document_source(snapshot, student_id=student_id, session_id=session_id, run_id=run_id, mysql=mysql)
+    if ids != tuple(f["file_id"] for f in result["files"]):
         return False
-    try:
-        assert_document_access(fid, student_id=student_id, session_id=session_id)
-    except PermissionError:
+    windows = checkpoint["window_ids"]
+    proofs = {r["file_id"]: r for r in result["document_reads"]}
+    names = {f["file_id"]: f["name"] for f in result["files"]}
+    if checkpoint["lead_usage"]["call_count"] == 0:
+        context = TaskContextStore(mysql).read(session_id, student_id)
+        if tuple(windows) != focused_document_continuation(context):
+            return False
+        previous = {r["file_id"]: r for r in context["document_reads"]}
+        for fid in ids:
+            proof, prior = proofs[fid], previous[fid]
+            if fid not in windows:
+                if proof != prior:
+                    return False
+            elif (proof["window_start"] != prior["next_offset"]
+                  or proof["version"] != prior["version"]):
+                return False
+    elif tuple(windows) != ids:
         return False
-    meta = get_agent_file_service().get(fid)
-    window = read_window(fid, offset=0, max_chars=4000)
+    store = get_agent_file_service()
+    for fid, evidence in zip(windows, result["evidence_summary"]):
+        proof = proofs[fid]
+        try:
+            assert_document_access(fid, student_id=student_id, session_id=session_id)
+        except PermissionError:
+            return False
+        meta = store.get(fid)
+        full, _ = _full_text(fid)
+        start, end = proof["window_start"], proof["next_offset"]
+        window = read_window(fid, offset=start, max_chars=max(400, 4000 // len(ids)))
+        if (not meta or window.filename != names[fid] or len(window.text) != end - start
+                or window.text != full[start:end] or window.has_more == proof["complete"]
+                or document_read_version(meta, full) != proof["version"]
+                or evidence["status"] != ("read" if window.complete and start == 0 else "partial")):
+            return False
     discussion = _student_discussion(mysql, session_id, student_id)
-    return bool(meta and window.complete and window.filename == result["files"][0]["name"]
-                and len(window.text) == proof["next_offset"]
-                and document_read_version(meta, window.text) == proof["version"]
-                and digest(discussion["messages"]) == result["discussion_context"]["source_digest"])
+    return digest(discussion["messages"]) == result["discussion_context"]["source_digest"]
 
 
 def restore_document_lead(checkpoint, ledger):
     # Projected call metadata is authoritative; content or tool input was
     # never checkpointed. Charge this prefix before validating the readback.
-    lead = checkpoint["lead_usage"]["calls"][0]
-    ledger["calls"].append({**lead, "preflight": {"reason": lead["preflight_reason"]}})
+    for lead in checkpoint["lead_usage"]["calls"]:
+        ledger["calls"].append({**lead, "preflight": {"reason": lead["preflight_reason"]}})
 
 
 def bind_document_model(packet, *, execute, source_is_current):

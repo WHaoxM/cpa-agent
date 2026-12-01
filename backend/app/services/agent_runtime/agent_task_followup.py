@@ -280,13 +280,13 @@ def classify_deterministic_task_followup(
 def classify_document_continuation(*, context, status, contract, original_message):
     """The original continue button starts another read in the same conversation."""
     from .resource_access_policy import explicitly_forbids_personal_reads
-    from .student_task import can_continue_focused_document
+    from .student_task import focused_document_continuation
 
-    if len(context.get("focus") or []) > 1:
-        return None  # Preserve the existing multi-source routing contract.
+    if any(not ref.get("file_id") for ref in context.get("focus") or []):
+        return None  # Leave mixed files and other resource types in the existing route.
     if (status == "completed" and not (contract.reads or contract.writes)
             and not explicitly_forbids_personal_reads(original_message, contract.constraints)
-            and can_continue_focused_document(context)):
+            and focused_document_continuation(context)):
         return TaskFollowupClassification(
             intent=FollowupIntent.NEW_TASK, confidence=1.0, patch=None,
             clarification_question="", requested_plan_version=None,

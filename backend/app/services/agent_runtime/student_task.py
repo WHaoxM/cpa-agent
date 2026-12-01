@@ -12,25 +12,35 @@ from .task_context import TaskContextStore, TaskContextConflict, decode, digest
 CONTINUE_DOCUMENT_MESSAGE = '继续读取这份材料，沿上次保存的位置继续；只分析本次实际读取的部分。'
 
 
-def can_continue_focused_document(context):
-    """Recognize the existing button's single-file continuation receipt."""
+def focused_document_continuation(context):
+    """Return remaining file IDs in focus order only for a verified cursor set."""
     focus = context.get('focus') or []
     result = context.get('latest_result') or {}
     receipts = result.get('continuation') or []
     reads = context.get('document_reads') or []
-    if (context.get('composer_files') or len(focus) != 1
-            or not focus[0].get('file_id') or focus[0].get('status') != 'ready'
+    if (context.get('composer_files') or not 1 <= len(focus) <= 8
+            or any(not ref.get('file_id') or ref.get('status') != 'ready' for ref in focus)
             or result.get('agent') != 'resume_preparation' or result.get('state') != 'partial'
-            or len(receipts) != 1 or len(reads) != 1):
-        return False
-    cursor, read = receipts[0], reads[0]
-    offset = cursor.get('next_offset')
-    return (cursor.get('file_id') == focus[0]['file_id'] == read.get('file_id')
-            and cursor.get('version') == read.get('version')
-            and isinstance(cursor.get('version'), str)
-            and type(offset) is int and offset == read.get('next_offset')
-            and type(read.get('window_start')) is int and 0 <= read['window_start'] < offset
-            and read.get('complete') is False)
+            or not receipts or len(reads) != len(focus)):
+        return ()
+    ids = tuple(ref['file_id'] for ref in focus)
+    by_id = {read.get('file_id'): read for read in reads}
+    by_cursor = {cursor.get('file_id'): cursor for cursor in receipts}
+    if len(set(ids)) != len(ids) or set(by_id) != set(ids) or len(by_cursor) != len(receipts):
+        return ()
+    pending = []
+    for fid in ids:
+        read = by_id[fid]
+        offset, start = read.get('next_offset'), read.get('window_start')
+        if (type(offset) is not int or type(start) is not int or not 0 <= start < offset
+                or not isinstance(read.get('version'), str) or type(read.get('complete')) is not bool):
+            return ()
+        if not read['complete']:
+            pending.append(fid)
+            cursor = by_cursor.get(fid) or {}
+            if cursor.get('version') != read['version'] or cursor.get('next_offset') != offset:
+                return ()
+    return tuple(pending) if set(by_cursor) == set(pending) else ()
 
 
 def release_contract():
@@ -106,8 +116,10 @@ def run_step(*, mysql, snapshot, run_id, owner, session_id, repository, claim_to
     # Reading checkpoints belong to the task, not to whichever business agent
     # happened to answer last. Older tasks still recover their last receipt.
     previous = {**previous, 'document_reads': context.get('document_reads') or previous.get('document_reads') or []}
-    if snapshot['message'] == CONTINUE_DOCUMENT_MESSAGE and len(focus) <= 1:
-        if not can_continue_focused_document(context):
+    remaining_file_ids = None
+    if snapshot['message'] == CONTINUE_DOCUMENT_MESSAGE and len(focus) == len(files):
+        remaining_file_ids = focused_document_continuation(context)
+        if not remaining_file_ids:
             raise TaskContextConflict('原材料没有可核验的续读位置，不会从头重复读取')
         sources, recent_discussion = {}, {}
         decision = {'agent': 'resume_preparation', 'goal_summary': '从本人材料上次位置继续读取',
@@ -184,16 +196,17 @@ def run_step(*, mysql, snapshot, run_id, owner, session_id, repository, claim_to
             material = {'state':'partial' if output.get('incomplete') else 'discussing','files':[],
                         'evidence_summary':[{'name':'当前已确认简历','status':'partial' if output.get('incomplete') else 'read'}]}
         else:
-            def prepared(material):
+            def prepared(material, window_ids):
                 on_document_prepared({
                     **{key: value for key, value in result.items() if key != 'reply'},
                     **material,
-                })
+                }, window_ids, remaining_file_ids is not None)
 
             output, material = _resume_read(mysql, ids, owner, session_id, previous, snapshot['message'],
                                              run_id, repository, claim_token, invoke, board,
                                              read_action=decision.get('document_action', 'discuss'),
-                                             on_prepared=prepared if on_document_prepared else None)
+                                             on_prepared=prepared if on_document_prepared else None,
+                                             remaining_file_ids=remaining_file_ids)
         result.update(material, reply=output['reply'])
     else:
         # Pin the selected domain before reading/executing it. A resume read
@@ -291,8 +304,17 @@ def document_read_version(meta, full_text):
                    'text': hashlib.sha256(full_text.encode()).hexdigest()})
 
 
+def document_fragment_reply(reply, material):
+    if material['state'] != 'partial':
+        return reply
+    notice = '本轮仅使用实际读取的正文片段，不代表已读全文。'
+    if material['continuation']:
+        notice += '后续仍有未读正文，可从上次位置继续。'
+    return notice + '\n\n' + reply
+
+
 def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repository, claim_token, invoke, board,
-                 *, read_action='continue', on_prepared=None):
+                 *, read_action='continue', on_prepared=None, remaining_file_ids=None):
     from .media.file_store import get_agent_file_service
     from .media.session_resources import mount_resources
     from .media.document_access import read_window, _full_text
@@ -305,21 +327,30 @@ def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repos
         raise ValueError('本次最多读取八份材料，请分开任务处理')
     store = get_agent_file_service()
     files = []
+    prior_names = {f['file_id']: f['name'] for f in previous.get('files') or []}
     for fid in ids:
+        if remaining_file_ids is not None and fid not in remaining_file_ids:
+            if fid not in prior_names:
+                raise TaskContextConflict('原材料清单已变化，请重新核对续读范围')
+            files.append({'file_id': fid, 'filename': prior_names[fid]})
+            continue
         meta = store.get(fid)
         if not meta or meta.get('student_id') != owner:
             raise PermissionError('附件不属于当前学生')
         if meta.get('status') != 'ready':
             raise ValueError('附件尚未解析就绪，未进行内容分析；请等待或重试状态读取')
         files.append(meta)
-    mount_resources(session_id, [{'file_id': m['file_id']} for m in files], student_id=owner)
+    current_files = [m for m in files if remaining_file_ids is None or m['file_id'] in remaining_file_ids]
+    mount_resources(session_id, [{'file_id': m['file_id']} for m in current_files], student_id=owner)
     discussion = _student_discussion(mysql, session_id, owner) if mysql is not None else {
         'messages': [], 'coverage': 'all_prior_student_messages', 'boundary': 'student_statement_not_verified'}
     if read_action not in {'discuss', 'continue', 'restart'}:
         raise ValueError('未知的文档读取操作')
     previous_positions = {r['file_id']: r for r in (previous.get('document_reads') or previous.get('continuation') or [])}
-    chunks, receipts, positions, checkpoints = [], [], [], []
-    for meta in files:
+    chunks, receipts, positions = [], [], []
+    current_ids = tuple(m['file_id'] for m in current_files)
+    checkpoints = {fid: previous_positions[fid] for fid in ids if fid not in current_ids}
+    for meta in current_files:
         repository.record_resource_read(run_id, student_id=owner, claim_token=claim_token, label='上传的简历', phase='started')
         full_text, _ = _full_text(meta['file_id'])
         text_version = document_read_version(meta, full_text)
@@ -343,9 +374,9 @@ def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repos
         if window.has_more:
             positions.append({'file_id': meta['file_id'], 'version': text_version,
                               'next_offset': start + len(window.text)})
-        checkpoints.append({'file_id': meta['file_id'], 'version': text_version,
-                            'window_start': start, 'next_offset': start + len(window.text),
-                            'complete': not window.has_more})
+        checkpoints[meta['file_id']] = {'file_id': meta['file_id'], 'version': text_version,
+                                        'window_start': start, 'next_offset': start + len(window.text),
+                                        'complete': not window.has_more}
         repository.record_resource_read(run_id, student_id=owner, claim_token=claim_token, label='上传的简历', phase='completed')
     goal = '以下是本轮实际读取的简历旧稿，属于学生提交，不是已核验经历；如与此前学生纠正冲突，以后来的明确纠正为准。只输出面向学生的最终分析，不输出内部过程、元数据、文件编号或完整性标记。缺失资料保持未知。'
     goal += '\n全篇称为“你提交的材料／你写的经历”，包括标题。不得使用“已确认的实践经历”“已经核验”“内容真实可靠”等结论；读取不等于确认，列出技能不等于掌握。不因语言鼓励而提升证据等级。'
@@ -358,11 +389,12 @@ def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repos
     packet.validate()
     material = {'state': 'partial' if positions or any(r['status'] != 'read' for r in receipts) else 'discussing',
                 'files': [{'file_id': m['file_id'], 'name': m['filename']} for m in files],
-                'evidence_summary': receipts, 'continuation': positions, 'document_reads': checkpoints,
+                'evidence_summary': receipts, 'continuation': positions,
+                'document_reads': [checkpoints[fid] for fid in ids],
                 'discussion_context': {'coverage': discussion['coverage'], 'message_count': len(discussion['messages']),
                                        'source_digest': digest(discussion['messages']), 'answer_validation_retries': 0}}
     if on_prepared is not None:
-        on_prepared(material)
+        on_prepared(material, current_ids)
     from dataclasses import replace
     for attempt in range(2):
         output = invoke(packet, board, session_id, allow_tools=False, interaction_mode=InteractionMode.ASK,
@@ -380,11 +412,8 @@ def _resume_read(mysql, ids, owner, session_id, previous, message, run_id, repos
             # second model must not invent semantic reasons to veto students.
             packet=replace(packet,goal=goal+'\n上一份候选未通过交付边界：直接交付本次实际读取的答复，不能让学生等候一个没有运行的后续过程；不得称学生提交的材料已核验。只依据原文及学生后来的纠正，保留未知。')
     material['discussion_context']['answer_validation_retries'] = attempt
-    if output.get('candidate_step') and material['state'] == 'partial':
-        notice = '本轮仅使用实际读取的正文片段，不代表已读全文。'
-        if positions:
-            notice += '后续仍有未读正文，可从上次位置继续。'
-        output = {**output, 'reply': notice + '\n\n' + output['reply']}
+    if output.get('candidate_step'):
+        output = {**output, 'reply': document_fragment_reply(output['reply'], material)}
     return output, material
 
 

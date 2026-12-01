@@ -200,9 +200,13 @@ class AgentRunExecutor:
                 scope_is_valid = (not no_reads and task_learning.selected(snapshot, contract, capability)
                                   and isinstance(release.get(task_learning.RELEASE), dict))
             elif document_checkpoint is not None:
+                from .student_task import CONTINUE_DOCUMENT_MESSAGE
+
                 scope_is_valid = (contract is not None and not no_reads and not (contract.reads or contract.writes)
                                   and task_learning.is_student_task(capability)
-                                  and isinstance(release.get(DOCUMENT_RELEASE), dict))
+                                  and isinstance(release.get(DOCUMENT_RELEASE), dict)
+                                  and (document_checkpoint["lead_usage"]["call_count"] == 1
+                                       or snapshot["message"] == CONTINUE_DOCUMENT_MESSAGE))
             else:
                 scope_is_valid = (no_reads and not (contract.reads or contract.writes)
                                   and capability is not None
@@ -1116,9 +1120,9 @@ class AgentRunExecutor:
 
         prepared_document = None
 
-        def on_document_prepared(material):
+        def on_document_prepared(material, window_ids, deterministic):
             nonlocal prepared_document
-            prepared_document = material
+            prepared_document = (material, window_ids, deterministic)
 
         def call_candidate(release, **model_request):
             from agent_cloud_integration.task_worker import execute_step, validate_document_checkpoint
@@ -1126,13 +1130,18 @@ class AgentRunExecutor:
             def bind_dispatch(binding):
                 checkpoint = None
                 if prepared_document is not None and "document_sha256" in binding["grant"]:
+                    material, window_ids, deterministic = prepared_document
+                    lead_usage = _project_step_model_usage(usage_ledger)
+                    if deterministic and lead_usage["reason"] == "no_model_calls_observed":
+                        lead_usage.update(status="observed", reason="bound_document_continuation",
+                                          reported_total_tokens=0)
                     try:
                         checkpoint = validate_document_checkpoint({
-                            "version": 1, "result": prepared_document,
-                            "lead_usage": _project_step_model_usage(usage_ledger),
+                            "version": 2, "result": material, "window_ids": list(window_ids),
+                            "lead_usage": lead_usage,
                         }, binding["grant"])
                     except ValueError:
-                        # Outside the complete short-read takeover contract;
+                        # Outside the bound document takeover contract;
                         # keep the existing model delegation without recovery.
                         pass
                 self.repository.bind_candidate_step_dispatch(
@@ -1240,7 +1249,8 @@ class AgentRunExecutor:
             if candidate_readback is None:
                 ledger_options = self._task_usage_ledger_options(task_contract, task_usage)
             elif document_checkpoint is not None:
-                ledger_options = {"model_call_cap": 2, "tool_call_cap": 0}
+                ledger_options = {"model_call_cap": document_checkpoint["lead_usage"]["call_count"] + 1,
+                                  "tool_call_cap": 0}
             else:
                 original_model_calls = candidate_readback["grant"].get("model_calls", 1)
                 ledger_options = {"model_call_cap": original_model_calls,
@@ -1348,7 +1358,7 @@ class AgentRunExecutor:
                     from agent_cloud_integration.task_worker import (
                         document_checkpoint_is_current, recover_step, restore_document_lead,
                     )
-                    from .student_task import _validate_submitted_reply
+                    from .student_task import _validate_submitted_reply, document_fragment_reply
                     from .task_context import TaskContextStore
 
                     store = TaskContextStore(self.repository.mysql)
@@ -1379,6 +1389,7 @@ class AgentRunExecutor:
                         if not self._claim_and_account_current(run_id, claim_token):
                             raise AgentRunConflict("worker claim or account auth epoch changed before document staging")
                         store.assert_run_binding(session_id, student_id, run_id, revision)
+                        output["reply"] = document_fragment_reply(output["reply"], document_checkpoint["result"])
                         student_task_result = {**document_checkpoint["result"], "reply": output["reply"]}
                         store.stage(session_id, student_id, run_id, student_task_result)
                 elif learning_release is not None:
