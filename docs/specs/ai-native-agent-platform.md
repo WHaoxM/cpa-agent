@@ -18,7 +18,7 @@ Date: 2026-10-09
 | `/api/agent/chat`、`/chat/stream` → `SupervisorService` → `ModeRuntime` → `scoped_invoke` | Ask/Agent/Experts 主入口；工具回合用 LangGraph `StateGraph`/`ToolNode` 与现有 PreToolUse、双通道出口。 | `session_runner.py`/`agent_loop_integration.py` 虽有实现，但目前未接入此主链，不能把其中 steer/queue/恢复功能当已交付。 |
 | `GraphQueryTool` | 现有 qa/planner 等通过工具白名单调用；属于同一主 Agent 的领域证据工具。当前只执行 `CareerNode` 岗位列表/路径固定模板，技能查询明确不可用。 | `subagent_graphs.py` 的 `graph:` 标签指 LangGraph 子任务，不是独立知识图谱 Agent；共享 `Skill` 混有用户简历/JD 写入。 |
 | `/api/graph` | 图谱页面查询接口，与 Agent 工具不同。当前公共查询仅留 `career_path`，旧 Skill/JobPortrait/整库 overview 类路由返回 410；构建入口绑定 Principal。 | 410 是安全降级，不是职业图谱功能完整。不能因为查询是 read-only 就声称用户数据安全。 |
-| `/api/roles/chat` | 路由已注册，但旧 `RoleRuntime` 向同步 `ModeRuntime.chat` 传不存在的参数，原本实测 HTTP 500；现明确返回 501，避免把故障伪装成可用能力。 | 角色 YAML/前端 mock 不是已接入主 Agent 的“专家会话”。 |
+| `/api/roles/*` | 目录、详情、问候语与知识读取角色 YAML，不启动模型运行时。 `/api/roles/chat` 保留原会话归属门；通过前置检查后明确返回 501，不提供对话。旧 `RoleRuntime` 已移除。 | 静态角色目录不是已接入主 Agent 的“专家会话”。 |
 | `fork_jobs` | 进程内任务线程；OCR 状态可见但重启不自动恢复。 | 不能称为持久任务系统。 |
 
 ## 目标数据流：一条主 Agent 回合，领域能力按需进入

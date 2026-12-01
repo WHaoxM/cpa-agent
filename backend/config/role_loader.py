@@ -55,6 +55,18 @@ class RoleConfig:
         return self.role.get('prompt', {})
 
     @property
+    def greeting(self) -> str:
+        return self.prompt.get('greeting', '')
+
+    def knowledge_text(self, topic: str) -> Optional[str]:
+        knowledge = self.knowledge.get(topic)
+        if not knowledge:
+            return None
+        if isinstance(knowledge, list):
+            return '\n'.join(f"- {item}" for item in knowledge)
+        return str(knowledge)
+
+    @property
     def tools(self) -> List[str]:
         return self.role.get('tools', [])
 

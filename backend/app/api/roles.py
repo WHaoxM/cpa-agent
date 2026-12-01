@@ -4,7 +4,6 @@
 """
 
 from flask import Blueprint, request, jsonify
-from ..services.agent_runtime.role_runtime import get_role_runtime
 from ._helpers import (
     ScopeError,
     require_owner,
@@ -45,12 +44,9 @@ def get_role_greeting(role_id: str):
     if not role:
         return jsonify({'error': f'角色 {role_id} 不存在'}), 404
 
-    role_runtime = get_role_runtime()
-    greeting = role_runtime.get_role_greeting(role_id)
-
     return jsonify({
         'role_id': role_id,
-        'greeting': greeting,
+        'greeting': role.greeting,
     })
 
 
@@ -61,8 +57,7 @@ def get_role_knowledge(role_id: str, topic: str):
     if not role:
         return jsonify({'error': f'角色 {role_id} 不存在'}), 404
 
-    role_runtime = get_role_runtime()
-    knowledge = role_runtime.get_role_knowledge(role_id, topic)
+    knowledge = role.knowledge_text(topic)
 
     if knowledge is None:
         return jsonify({'error': f'角色没有 {topic} 相关知识'}), 404
@@ -102,10 +97,8 @@ def chat_with_role():
     if not get_role(role_id):
         return jsonify(safe_not_found('角色不存在')), 404
 
-    # RoleRuntime currently passes unsupported system_override/role_context
-    # arguments to synchronous ModeRuntime.chat. Returning a typed unavailable
-    # result is safer than accepting a client student_id and surfacing HTTP 500
-    # or pretending this is a functioning, identity-bound Agent conversation.
+    # Static role configuration does not grant an identity-bound chat workflow.
+    # Keep this endpoint explicitly unavailable until that workflow is wired.
     return jsonify({
         'success': False,
         'code': 'ROLE_CHAT_NOT_WIRED',
