@@ -56,26 +56,6 @@ _DDL = [
         INDEX idx_session (session_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
-    """
-    CREATE TABLE IF NOT EXISTS voice_turn (
-        id              BIGINT AUTO_INCREMENT PRIMARY KEY,
-        turn_id         VARCHAR(64)  NOT NULL UNIQUE,
-        session_id      VARCHAR(64)  NOT NULL DEFAULT '',
-        student_id      VARCHAR(64)  DEFAULT NULL,
-        status          VARCHAR(32)  NOT NULL,
-        stt_provider    VARCHAR(64)  DEFAULT 'browser_web_speech',
-        lang            VARCHAR(16)  DEFAULT 'zh-CN',
-        transcript      TEXT,
-        interim_transcript TEXT,
-        confidence      FLOAT        DEFAULT NULL,
-        audio_file_id   VARCHAR(64)  DEFAULT NULL,
-        error           VARCHAR(512) DEFAULT NULL,
-        created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        INDEX idx_session (session_id),
-        INDEX idx_student (student_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    """,
 ]
 
 _ensured = False

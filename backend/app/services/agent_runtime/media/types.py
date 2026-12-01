@@ -5,6 +5,8 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Dict, List, Optional, TypedDict
 
+from ...voice_turns import VoiceStatus as VoiceStatus
+
 
 class FileStatus(str, Enum):
     UPLOADING = "uploading"
@@ -18,13 +20,6 @@ class ArtifactKind(str, Enum):
     FULL_TEXT = "full_text"
     CHUNK = "chunk"
     BLOCK = "block"
-
-
-class VoiceStatus(str, Enum):
-    CAPTURING = "capturing"
-    TRANSCRIBING = "transcribing"
-    READY = "ready"
-    FAILED = "failed"
 
 
 class ContentPart(TypedDict, total=False):

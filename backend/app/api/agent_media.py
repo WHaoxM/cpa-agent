@@ -217,7 +217,7 @@ def agent_mount_resources(session_id: str):
 @api_handler("创建语音回合")
 def agent_voice_turn_start():
     data = request.get_json() or {}
-    from ..services.agent_runtime.media import get_voice_turn_service
+    from ..services.voice_turns import get_voice_turn_service
     from ..services.session_manager import get_session_manager
 
     session_id = data.get("session_id")
@@ -247,7 +247,7 @@ def agent_voice_turn_start():
 @api_handler("更新语音回合")
 def agent_voice_turn_update(turn_id: str):
     data = request.get_json() or {}
-    from ..services.agent_runtime.media import get_voice_turn_service
+    from ..services.voice_turns import get_voice_turn_service
 
     try:
         scope = resolve_request_scope()
@@ -275,7 +275,7 @@ def agent_voice_turn_update(turn_id: str):
 @agent_bp.route("/voice/turns/<turn_id>", methods=["GET"])
 @api_handler("获取语音回合")
 def agent_voice_turn_get(turn_id: str):
-    from ..services.agent_runtime.media import get_voice_turn_service
+    from ..services.voice_turns import get_voice_turn_service
 
     try:
         scope = resolve_request_scope()

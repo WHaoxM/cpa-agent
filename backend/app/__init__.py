@@ -106,6 +106,9 @@ def create_app(config_class=Config):
     from .middleware.account_auth import install_account_auth
     install_account_auth(app)
 
+    from .services.voice_turns import ensure_voice_schema
+    ensure_voice_schema()
+
     try:
         from .services.agent_runtime.schema_ensure import ensure_runtime_schema
         ensure_runtime_schema()

@@ -14,7 +14,7 @@ from .context_mount import (
     user_visible_text,
 )
 from .session_resources import resolve_attachment_ids
-from .voice_turn import get_voice_turn_service
+from ...voice_turns import get_voice_turn_service
 
 
 def prepare_user_turn(
