@@ -55,7 +55,7 @@ def loopback_port(origin: str) -> int:
 
 def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=False,
                               enable_resume_reports=False, enable_task_steps=False, enable_history_lookup=False,
-                              enable_structured_steps=False):
+                              enable_structured_steps=False, enable_learning_task=False):
     """Expose only the native pilot paths to the trusted Flask process."""
     from edge.http_api import create_http_app
     from contracts import ActorScope, ExplicitContext, PermissionMode, TurnBudget, TurnRequest
@@ -156,6 +156,7 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                         }
                     if is_task:
                         from .ask_history import BODY_FIELD as LOOKUP_FIELD
+                        from .task_learning import FIELD as LEARNING_FIELD
 
                         source.bind_messages(
                             payload.pop(task_step_budget.MESSAGES_FIELD, None),
@@ -164,6 +165,9 @@ def create_private_cloud_edge(runtime, *, token: str, enable_text_attachments=Fa
                         if not enable_history_lookup and ("lookup_sha256" in source.grant or LOOKUP_FIELD in payload):
                             raise ValueError("history lookup profile disabled")
                         source.bind_lookup(payload.pop(LOOKUP_FIELD, None))
+                        if not enable_learning_task and ("learning_sha256" in source.grant or LEARNING_FIELD in payload):
+                            raise ValueError("learning task step disabled")
+                        source.bind_learning(payload.pop(LEARNING_FIELD, None))
                         if not enable_structured_steps and ("format_sha256" in source.grant
                                                             or task_step_budget.FORMAT_FIELD in payload):
                             raise ValueError("structured step disabled")
@@ -299,10 +303,11 @@ class LearningCloudClient:
         return thread_id
 
     def execute_task(self, *, message, grant, bind_dispatch, document_messages=None, history_messages=None,
-                     lookup_snapshot=None, response_format=None):
+                     lookup_snapshot=None, response_format=None, learning_snapshot=None):
         """Bind once before POST; if the response is lost, GET only that result."""
         import httpx
         from .ask_history import BODY_FIELD as LOOKUP_FIELD
+        from .task_learning import FIELD as LEARNING_FIELD
 
         grant = task_step_budget.validate_grant(grant)
         digest = task_step_budget.grant_digest(grant)
@@ -324,6 +329,7 @@ class LearningCloudClient:
                     **({task_step_budget.HISTORY_FIELD: history_messages} if history_messages is not None else {}),
                     **({LOOKUP_FIELD: lookup_snapshot} if lookup_snapshot is not None else {}),
                     **({task_step_budget.FORMAT_FIELD: response_format} if response_format is not None else {}),
+                    **({LEARNING_FIELD: learning_snapshot} if learning_snapshot is not None else {}),
                 }), binding)
                 return payload, receipt, False
             except (httpx.HTTPError, ValueError):

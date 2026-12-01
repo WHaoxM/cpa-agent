@@ -528,6 +528,8 @@ class AgentRunExecutor:
             )
             return False
         if run["status"] == "finalizing":
+            from agent_cloud_integration import task_learning
+
             finalizer_checkpoint = bool(run.get("final_result_checkpoint"))
             if contract is not None and not finalizer_checkpoint:
                 usage = self.repository.task_usage_for_owner(run_id, student_id=student_id)
@@ -546,6 +548,17 @@ class AgentRunExecutor:
                 if not reply.strip():
                     raise AgentRunConflict("paused finalizer checkpoint has no reply")
                 finalizer_usage = checkpoint_result.get("finalizer_model_usage")
+            elif task_learning.has_bound_result(plan):
+                if not self._claim_and_account_current(run_id, claim_token):
+                    raise AgentRunConflict("worker claim or account auth epoch changed before learning finalization")
+                reply = task_learning.finalize(self.repository.mysql, student_id, plan["steps"])
+                if reply is None:
+                    self.repository.mark_partial(
+                        run_id, student_id=student_id, claim_token=claim_token,
+                        final_result={"reply": "学习记录已变化或无法重新核验，请重新读取。", "format": "text"},
+                        reason="resource_read_result_unverified",
+                    )
+                    return True
             elif contract is not None and capability is None and not no_read_safe_mode:
                 finalizer_usage_before = self.repository.task_usage_for_owner(
                     run_id, student_id=student_id,
@@ -917,6 +930,7 @@ class AgentRunExecutor:
                     interaction_mode=mode.value,
                 )
             else:
+                from agent_cloud_integration import task_learning
                 from agent_cloud_integration.task_worker import document_release, document_source
 
                 runtime_release = _runtime_release(
@@ -927,6 +941,10 @@ class AgentRunExecutor:
                         and document_source(snapshot, student_id=student_id,
                                             session_id=run["session_id"], run_id=run_id,
                                             mysql=self.repository.mysql)
+                    ),
+                    learning_selected=(
+                        not explicitly_forbids_personal_reads(user_message, contract_constraints)
+                        and task_learning.selected(snapshot, contract, capability)
                     ),
                 )
         except Exception:
@@ -1375,16 +1393,38 @@ class AgentRunExecutor:
                         session_id=session_id, mode=interaction_mode)
                     exploration_analysis = output['exploration_analysis']
                 else:
-                    output = invoke_with_tool_events(
-                        packet,
-                        board,
-                        session_id or None,
-                        allow_tools=True,
-                        interaction_mode=interaction_mode,
-                        student_id=student_id,
-                        plan_tool_allowlist=set(_RUN_QA_TOOL_ALLOWLIST),
-                        allow_artifact_commit=False,
-                    )
+                    from agent_cloud_integration import task_learning
+
+                    output = None
+                    learning_release = runtime_release.get(task_learning.RELEASE)
+                    if learning_release is not None:
+                        if not task_learning.selected(snapshot, task_contract, capability):
+                            raise RuntimeError("candidate_learning_scope_changed")
+                        output = task_learning.execute(
+                            mysql=self.repository.mysql, student_id=student_id, session_id=session_id,
+                            run_id=run_id, plan_version=plan["plan_version"], step_index=step["step_index"],
+                            message=snapshot["message"], contract=task_contract, task_usage=task_usage,
+                            release=learning_release,
+                            request_binding=self.dispatch_store.get_claim_binding(run_id, claim_token) or {},
+                            claim_is_current=lambda: self._claim_and_account_current(run_id, claim_token),
+                            bind_dispatch=lambda binding: self.repository.bind_candidate_step_dispatch(
+                                run_id, student_id=student_id, plan_version=int(plan["plan_version"]),
+                                step_index=int(step["step_index"]), claim_token=claim_token,
+                                expected_contract_revision=task_contract.revision, binding=binding,
+                            ),
+                            event_context=event_context, event_sink=append_tool_event,
+                        )
+                    if output is None:
+                        output = invoke_with_tool_events(
+                            packet,
+                            board,
+                            session_id or None,
+                            allow_tools=True,
+                            interaction_mode=interaction_mode,
+                            student_id=student_id,
+                            plan_tool_allowlist=set(_RUN_QA_TOOL_ALLOWLIST),
+                            allow_artifact_commit=False,
+                        )
                 if (not no_personal_reads and capability is not None
                         and capability.execution_pipeline == "education_screening_v1"):
                     self._assert_skill_versions(output, runtime_release)
@@ -1853,11 +1893,13 @@ class AgentRunExecutor:
                     interaction_mode=interaction_mode or "experts",
                 )
             else:
+                from agent_cloud_integration import task_learning
                 from agent_cloud_integration.task_worker import DOCUMENT_RELEASE
 
                 current = _runtime_release(
                     selected_steps, student_id, capability=capability,
                     document_selected=DOCUMENT_RELEASE in expected,
+                    learning_selected=task_learning.RELEASE in expected,
                 )
             return current == expected
         except Exception:
@@ -1992,7 +2034,7 @@ def _capability_skill_registry_id(capability) -> Optional[str]:
 
 def _runtime_release(steps: list[dict], student_id: str, *, capability=None,
                      interaction_mode: Optional[str] = None,
-                     document_selected: bool = False) -> Dict[str, Any]:
+                     document_selected: bool = False, learning_selected: bool = False) -> Dict[str, Any]:
     from .skill_registry import load_skill
 
     selected = {}
@@ -2037,6 +2079,12 @@ def _runtime_release(steps: list[dict], student_id: str, *, capability=None,
             release["cloud_task_step"] = candidate
         if document_selected and (document := document_release(student_id, capability)) is not None:
             release[DOCUMENT_RELEASE] = document
+    if learning_selected:
+        from agent_cloud_integration import task_learning
+
+        candidate = task_learning.release_for_learning(student_id, capability, steps)
+        if candidate is not None:
+            release[task_learning.RELEASE] = candidate
     if "school-context" in selected:
         from .school_facts import _load_source, read_owner_school_context
         from ..db.mysql_client import get_mysql_client

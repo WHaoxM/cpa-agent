@@ -2343,9 +2343,9 @@ class AgentRunRepository:
             binding = validate_binding(value["candidate_step"], phase=phase_key(
                 run["run_id"], revision, version, step["step_index"],
             ))
-            # A document step also includes earlier Lead/read results. They
-            # are not yet durable enough for takeover after a worker exits.
-            if "document_sha256" in binding["grant"]:
+            # Source-bound steps need host read and publication checks that
+            # are not yet carried by the cross-worker takeover contract.
+            if {"document_sha256", "learning_sha256"} & binding["grant"].keys():
                 return None
         except (ValueError, AgentRunStoreError):
             return None

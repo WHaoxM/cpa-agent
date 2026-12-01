@@ -43,6 +43,7 @@ def main() -> None:
     task_only = os.environ.get("CPA_AGENT_CLOUD_TASK_ONLY") == "true"
     enable_lookup = os.environ.get("CPA_AGENT_CLOUD_ASK_LOOKUP") == "true"
     enable_followup = os.environ.get("CPA_AGENT_CLOUD_FOLLOWUP") == "true"
+    enable_learning_task = os.environ.get("CPA_AGENT_CLOUD_TASK_LEARNING") == "true"
     url = None
     try:
         port = loopback_port(_required("CPA_AGENT_CLOUD_LEARNING_ORIGIN"))
@@ -60,6 +61,8 @@ def main() -> None:
             raise ValueError("会话回查需要任务专用候选进程")
         if enable_followup and not task_only:
             raise ValueError("任务跟进需要任务专用候选进程")
+        if enable_learning_task and not task_only:
+            raise ValueError("学习进度任务需要任务专用候选进程")
         if report_only and (not enable_resume_reports or "CPA_AGENT_CLOUD_LEARNING_DB_URL" in os.environ
                             or os.environ.get("CPA_AGENT_CLOUD_TEXT_ATTACHMENTS") == "true"):
             raise ValueError("报告专用模式需要启用报告，且不能配置学习数据库或附件")
@@ -96,7 +99,8 @@ def main() -> None:
         if task_only:
             from .task_step_budget import create_runtime
 
-            runtime = create_runtime(data_dir, enable_history_lookup=enable_lookup)
+            runtime = create_runtime(data_dir, enable_history_lookup=enable_lookup,
+                                     enable_learning_task=enable_learning_task)
         else:
             runtime = create_learning_progress_runtime(
                 mysql=database, tenant_id=TENANT, data_dir=data_dir,
@@ -108,6 +112,7 @@ def main() -> None:
             enable_resume_reports=enable_resume_reports, enable_task_steps=task_only,
             enable_history_lookup=enable_lookup,
             enable_structured_steps=enable_followup,
+            enable_learning_task=enable_learning_task,
         )
         uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False)
     finally:

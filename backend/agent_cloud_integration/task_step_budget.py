@@ -41,20 +41,26 @@ def validate_grant(value):
     keys = {*caps, "phase", "model", "tokenizer"}
     digests = ("document_sha256", "history_sha256")
     lookup_keys = keys | {"history_sha256", "lookup_sha256", "model_calls"}
+    learning_keys = keys | {"history_sha256", "learning_sha256", "model_calls", "remaining_input", "remaining_output"}
     structured_keys = keys | {"history_sha256", "format_sha256", "temperature"}
     if (not isinstance(value, dict)
-            or set(value) not in (keys, *(keys | {d} for d in digests), lookup_keys, structured_keys)
+            or set(value) not in (keys, *(keys | {d} for d in digests), lookup_keys, learning_keys, structured_keys)
             or any(type(value[k]) is not int or not 1 <= value[k] <= cap for k, cap in caps.items())
             or not isinstance(value["phase"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["phase"])
             or not isinstance(value["model"], str) or not re.fullmatch(r"[\w./:-]{1,128}", value["model"], re.ASCII)
             or value["tokenizer"] not in ("utf8_bytes_conservative", "tiktoken")):
         raise ValueError("invalid task model grant")
-    for field in (*digests, "lookup_sha256", "format_sha256"):
+    for field in (*digests, "lookup_sha256", "learning_sha256", "format_sha256"):
         if field in value and (not isinstance(value[field], str)
                                or not re.fullmatch(r"[0-9a-f]{64}", value[field])):
             raise ValueError("invalid host message digest")
-    if "lookup_sha256" in value and (type(value["model_calls"]) is not int or not 2 <= value["model_calls"] <= 4):
+    if "model_calls" in value and (type(value["model_calls"]) is not int or not 2 <= value["model_calls"] <= 4):
         raise ValueError("invalid history model-call grant")
+    if "learning_sha256" in value and any(
+        type(value[k]) is not int or not 1 <= value[k] <= 3_000_000
+        for k in ("remaining_input", "remaining_output")
+    ):
+        raise ValueError("invalid remaining task learning budgets")
     if "format_sha256" in value and (type(value["temperature"]) not in (int, float)
                                       or not 0 <= value["temperature"] <= 1):
         raise ValueError("invalid structured model temperature")
@@ -111,6 +117,8 @@ class ModelCall:
         self.messages = None
         self.lookup_snapshot = None
         self.lookup_calls = []
+        self.learning = None
+        self.learning_pages = []
         self.response_format = None
 
     def bind_messages(self, document, history):
@@ -128,7 +136,7 @@ class ModelCall:
             "grant": grant_digest(self.grant), "attempts": self.attempts,
             "estimate": self.estimate, "output": self.grant["output"],
             "usage": self.usage, "finish": self.finish, "stop": self.stop,
-            **({"lookup_calls": self.lookup_calls} if self.lookup_snapshot is not None else {}),
+            **({"lookup_calls": self.lookup_calls} if self.read_tool_name() else {}),
         }
 
     def bind_lookup(self, snapshot):
@@ -140,6 +148,27 @@ class ModelCall:
         if not digest or snapshot_digest(snapshot) != digest:
             raise ValueError("history lookup snapshot does not match grant")
         self.lookup_snapshot = snapshot
+
+    def bind_learning(self, snapshot):
+        from .task_learning import snapshot_digest
+
+        expected = self.grant.get("learning_sha256")
+        if expected is None and snapshot is None:
+            return
+        if expected is None or snapshot_digest(snapshot) != expected:
+            raise ValueError("learning snapshot does not match grant")
+        self.learning = snapshot
+
+    def read_tool_name(self):
+        if self.learning is not None:
+            from .task_learning import TOOL
+
+            return TOOL
+        if self.lookup_snapshot is not None:
+            from .ask_history import TOOL
+
+            return TOOL
+        return None
 
     def bind_format(self, response_format):
         expected = self.grant.get("format_sha256")
@@ -221,7 +250,7 @@ class BudgetedTaskModelProvider:
             raise RuntimeError("task_model_grant_missing")
         call = bound[2]
         grant = call.grant
-        if call.lookup_snapshot is not None:
+        if call.read_tool_name():
             async for chunk in self._stream_lookup(call, messages=messages, tools=tools, model=model):
                 yield chunk
             return
@@ -275,11 +304,11 @@ class BudgetedTaskModelProvider:
 
     async def _stream_lookup(self, call, *, messages, tools, model):
         from cpa_platform.model_input_estimate import estimate_chat_tokens
-        from .ask_history import TOOL
 
         grant = call.grant
+        selected = call.read_tool_name()
         if (call.stop or call.attempts >= grant["model_calls"] or (model or self.default_model) != grant["model"]
-                or [spec.name for spec in tools] not in ([], [TOOL])):
+                or [spec.name for spec in tools] not in ([], [selected])):
             call.refuse("task_model_grant_mismatch")
         if call.attempts + 1 == grant["model_calls"]:
             tools = []  # The final granted provider call is answer-only.
@@ -290,9 +319,16 @@ class BudgetedTaskModelProvider:
             )})
         estimate, _ = estimate_chat_tokens(estimates, model=grant["model"], tokenizer=grant["tokenizer"])
         used = sum(item["usage"]["total_tokens"] for item in call.lookup_calls)
+        if call.learning is not None:
+            input_used = sum(item["usage"]["prompt_tokens"] for item in call.lookup_calls)
+            output_used = sum(item["usage"]["completion_tokens"] for item in call.lookup_calls)
+        else:
+            input_used = output_used = 0
         if estimate is None:
             call.refuse("task_model_estimate_unavailable")
-        if estimate > grant["input"] or used + estimate + grant["output"] > grant["total"]:
+        if (estimate > grant["input"] or used + estimate + grant["output"] > grant["total"]
+                or input_used + estimate > grant.get("remaining_input", grant["total"])
+                or output_used + grant["output"] > grant.get("remaining_output", grant["total"])):
             call.refuse("turn_token_cap_exceeded")
         usage = finish = None
         tool_count = 0
@@ -304,7 +340,8 @@ class BudgetedTaskModelProvider:
                 async for chunk in stream:
                     if chunk.kind == "tool_call":
                         tool_count += 1
-                        if (not tools or tool_count > 1 or chunk.tool_call is None or chunk.tool_call.tool_name != TOOL):
+                        if (not tools or tool_count > 1 or chunk.tool_call is None
+                                or chunk.tool_call.tool_name != selected):
                             call.refuse("task_model_grant_mismatch")
                     elif chunk.kind == "usage" and chunk.usage and chunk.usage.authoritative:
                         if usage is not None:
@@ -322,7 +359,9 @@ class BudgetedTaskModelProvider:
             call.refuse("turn_token_usage_unverified")
         call.lookup_calls.append({"estimate": estimate, "usage": usage, "finish": finish})
         if (usage["prompt_tokens"] > grant["input"] or usage["completion_tokens"] > grant["output"]
-                or used + usage["total_tokens"] > grant["total"]):
+                or used + usage["total_tokens"] > grant["total"]
+                or input_used + usage["prompt_tokens"] > grant.get("remaining_input", grant["total"])
+                or output_used + usage["completion_tokens"] > grant.get("remaining_output", grant["total"])):
             call.refuse("turn_token_cap_exceeded")
         if finish != ("tool_calls" if tool_count else "stop"):
             call.refuse("model_output_truncated" if finish == "length" else "task_model_result_incomplete")
@@ -341,14 +380,26 @@ class BoundHostPrompt:
             call = bound[2]
             if ctx.step == 1 and call.messages is not None:
                 ctx = replace(ctx, messages=call.messages)
-            if call.lookup_snapshot is None and ctx.tools:
-                ctx = replace(ctx, tools=[])
+            ctx = replace(ctx, tools=[spec for spec in ctx.tools if spec.name == call.read_tool_name()])
             return await next_handler(ctx)
 
         registrar.on_before_model(before_model)
 
+        def verify_learning_coverage(ctx):
+            from .task_learning import PAGE_SIZE, TOOL
 
-def create_runtime(data_dir, *, enable_history_lookup=False):
+            bound = ACTIVE.get()
+            if bound is None or (ctx.actor.owner_key, ctx.thread_id) != bound[:2] or bound[2].learning is None:
+                return None
+            call = bound[2]
+            offset = len(call.learning_pages) * PAGE_SIZE
+            if offset < len(call.learning["rows"]):
+                return f"已记录的学习进度还没读完。必须继续调用 {TOOL}，offset={offset} 后再答。"
+            return None
+
+        registrar.on_turn_stopping(verify_learning_coverage)
+
+def create_runtime(data_dir, *, enable_history_lookup=False, enable_learning_task=False):
     from contracts import PermissionMode
     from runtime import AgentCloudRuntime, AgentProfile
     from services.model import ModelConfig, OpenAICompatibleProvider
@@ -368,6 +419,10 @@ def create_runtime(data_dir, *, enable_history_lookup=False):
         runtime.tools.unregister(spec.name)
     if enable_history_lookup:
         from .ask_history import install_tool
+
+        install_tool(runtime.tools)
+    if enable_learning_task:
+        from .task_learning import install_tool
 
         install_tool(runtime.tools)
     return runtime
